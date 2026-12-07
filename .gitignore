@@ -7,8 +7,14 @@ build/
 .idea/
 *.iml
 
-# Local configuration
+# Local configuration & secrets
 local.properties
+.env
+.env.*
+!.env.example
+supabase/.env
+*.jks
+*.keystore
 
 # Generated files
 captures/

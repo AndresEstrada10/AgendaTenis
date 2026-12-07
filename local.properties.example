@@ -1,0 +1,12 @@
+# Configuracion local de AgendaTenis (NO subir local.properties a Git)
+# Copia las claves publicas de tu proyecto Supabase en local.properties.
+#
+# NOTA DE SEGURIDAD:
+# - SUPABASE_URL y SUPABASE_ANON_KEY son valores publicos por diseno en clientes Android/Web.
+# - Su proteccion real proviene de Row Level Security (RLS) activado en PostgreSQL.
+# - NUNCA coloques SUPABASE_SERVICE_ROLE_KEY ni RESEND_API_KEY en local.properties ni en la app Android.
+#   Esos secretos solo pertenecen a Supabase Edge Functions Secrets.
+
+sdk.dir=C\:\\Users\\TU_USUARIO\\AppData\\Local\\Android\\Sdk
+SUPABASE_URL=https://tu-proyecto.supabase.co
+SUPABASE_ANON_KEY=tu-supabase-anon-key
