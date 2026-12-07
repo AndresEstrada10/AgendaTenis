@@ -135,7 +135,8 @@ data class ConfiguracionDto(
     @SerialName("usuario_id") val usuarioId: String,
     val tema: String = "CLARO",
     @SerialName("recordar_sesion") val recordarSesion: Boolean = true,
-    @SerialName("dias_anticipacion") val diasAnticipacion: Int = 3
+    @SerialName("dias_anticipacion") val diasAnticipacion: Int = 3,
+    @SerialName("minutos_anticipacion_sesion") val minutosAnticipacionSesion: Int = 60
 )
 
 // --- Domain Mappers ---
@@ -239,12 +240,14 @@ fun ConfiguracionDto.toDomain(): ConfigUsuario = ConfigUsuario(
     usuarioId = usuarioId,
     tema = runCatching { TemaApp.valueOf(tema.uppercase()) }.getOrDefault(TemaApp.CLARO),
     recordarSesion = recordarSesion,
-    diasAnticipacion = diasAnticipacion.coerceIn(1, 7)
+    diasAnticipacion = diasAnticipacion.coerceIn(1, 7),
+    minutosAnticipacionSesion = minutosAnticipacionSesion.coerceIn(15, 1440)
 )
 
 fun ConfigUsuario.toDto(): ConfiguracionDto = ConfiguracionDto(
     usuarioId = usuarioId,
     tema = tema.name,
     recordarSesion = recordarSesion,
-    diasAnticipacion = diasAnticipacion.coerceIn(1, 7)
+    diasAnticipacion = diasAnticipacion.coerceIn(1, 7),
+    minutosAnticipacionSesion = minutosAnticipacionSesion.coerceIn(15, 1440)
 )

@@ -652,6 +652,11 @@ fun ConfiguracionCoachScreen(
     onCambiarTema: (TemaApp?) -> Unit,
     onCambiarRecordarSesion: (Boolean) -> Unit,
     onCambiarDiasAnticipacion: (Int) -> Unit,
+    onCambiarMinutosAnticipacionSesion: (Int) -> Unit = {},
+    notificacionesPermitidas: Boolean = true,
+    alarmasExactasPermitidas: Boolean = true,
+    onSolicitarPermisoNotificaciones: () -> Unit = {},
+    onSolicitarPermisoAlarmasExactas: () -> Unit = {},
     onSetMostrarConfirmarLogout: (Boolean) -> Unit,
     onCerrarSesion: () -> Unit,
     onLimpiarError: () -> Unit = {}
@@ -751,6 +756,69 @@ fun ConfiguracionCoachScreen(
                         onValueChange = { onCambiarDiasAnticipacion(it.toInt()) },
                         valueRange = 1f..7f,
                         steps = 5
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Recordatorios de sesiones",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Avisarme antes de cada sesión asignada:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(15, 30, 60, 120).forEach { minutos ->
+                            FilterChip(
+                                selected = uiState.minutosAnticipacionSesion == minutos,
+                                onClick = { onCambiarMinutosAnticipacionSesion(minutos) },
+                                label = { Text(if (minutos >= 60) "${minutos / 60} h" else "$minutos min") }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Se programan hasta 14 días por adelantado. Los recordatorios son locales y solo corresponden al coach con sesión iniciada.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = if (notificacionesPermitidas) "Notificaciones: permitidas" else "Notificaciones: desactivadas; Android no podrá mostrar los avisos.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (!notificacionesPermitidas) {
+                        OutlinedButton(onClick = onSolicitarPermisoNotificaciones, modifier = Modifier.fillMaxWidth()) {
+                            Text("Permitir notificaciones")
+                        }
+                    }
+                    Text(
+                        text = if (alarmasExactasPermitidas) "Alarmas exactas: permitidas" else "Alarmas exactas: no permitidas; se usará un aviso de hora variable.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (!alarmasExactasPermitidas) {
+                        OutlinedButton(onClick = onSolicitarPermisoAlarmasExactas, modifier = Modifier.fillMaxWidth()) {
+                            Text("Configurar alarmas exactas")
+                        }
+                    }
+                    Text(
+                        text = "Algunos fabricantes pueden limitar avisos en segundo plano. Revisa la optimización de batería para AgendaTenis. Si fuerzas la detención desde Ajustes de Android, las alarmas se cancelan hasta volver a abrir la app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

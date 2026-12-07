@@ -123,7 +123,8 @@ class AgendaTenisRepositoryImpl(
     override suspend fun actualizarConfig(
         tema: TemaApp,
         recordarSesion: Boolean,
-        diasAnticipacion: Int
+        diasAnticipacion: Int,
+        minutosAnticipacionSesion: Int
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val user = usuarioActual.value ?: return@withContext Result.failure(Exception("No hay sesión activa"))
         val clampedDias = diasAnticipacion.coerceIn(1, 7)
@@ -131,7 +132,8 @@ class AgendaTenisRepositoryImpl(
             usuarioId = user.id,
             tema = tema,
             recordarSesion = recordarSesion,
-            diasAnticipacion = clampedDias
+            diasAnticipacion = clampedDias,
+            minutosAnticipacionSesion = minutosAnticipacionSesion.coerceIn(15, 1440)
         )
         executeSafe {
             dataSource.updateConfig(nuevaConfig)

@@ -13,6 +13,7 @@ data class ConfiguracionCoachUiState(
     val tema: TemaApp = TemaApp.CLARO,
     val recordarSesion: Boolean = true,
     val diasAnticipacion: Int = 3,
+    val minutosAnticipacionSesion: Int = 60,
     val mostrarConfirmarLogout: Boolean = false,
     val errorMessage: String? = null
 )
@@ -43,6 +44,7 @@ class ConfiguracionCoachViewModel(
             tema = config.tema,
             recordarSesion = config.recordarSesion,
             diasAnticipacion = config.diasAnticipacion,
+            minutosAnticipacionSesion = config.minutosAnticipacionSesion,
             mostrarConfirmarLogout = mostrarLogout,
             errorMessage = error
         )
@@ -56,7 +58,7 @@ class ConfiguracionCoachViewModel(
         val current = uiState.value
         viewModelScope.launch {
             _errorMessage.value = null
-            repository.actualizarConfig(tema, current.recordarSesion, current.diasAnticipacion)
+            repository.actualizarConfig(tema, current.recordarSesion, current.diasAnticipacion, current.minutosAnticipacionSesion)
                 .onFailure { error ->
                     _errorMessage.value = error.message ?: "No se pudo actualizar el tema"
                 }
@@ -67,7 +69,7 @@ class ConfiguracionCoachViewModel(
         val current = uiState.value
         viewModelScope.launch {
             _errorMessage.value = null
-            repository.actualizarConfig(current.tema, recordar, current.diasAnticipacion)
+            repository.actualizarConfig(current.tema, recordar, current.diasAnticipacion, current.minutosAnticipacionSesion)
                 .onFailure { error ->
                     _errorMessage.value = error.message ?: "No se pudo actualizar recordar sesión"
                 }
@@ -78,9 +80,20 @@ class ConfiguracionCoachViewModel(
         val current = uiState.value
         viewModelScope.launch {
             _errorMessage.value = null
-            repository.actualizarConfig(current.tema, current.recordarSesion, dias)
+            repository.actualizarConfig(current.tema, current.recordarSesion, dias, current.minutosAnticipacionSesion)
                 .onFailure { error ->
                     _errorMessage.value = error.message ?: "No se pudo actualizar los días de anticipación"
+                }
+        }
+    }
+
+    fun cambiarMinutosAnticipacionSesion(minutos: Int) {
+        val current = uiState.value
+        viewModelScope.launch {
+            _errorMessage.value = null
+            repository.actualizarConfig(current.tema, current.recordarSesion, current.diasAnticipacion, minutos)
+                .onFailure { error ->
+                    _errorMessage.value = error.message ?: "No se pudo actualizar la anticipación de la sesión"
                 }
         }
     }
