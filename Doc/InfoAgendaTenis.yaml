@@ -1,5 +1,5 @@
 # Estado verificado contra el codigo fuente el 2026-12-07.
-# Describe el sistema existente tras la implementacion de la Etapa 4 (Parte 1: Capa de Datos Real con Supabase, Arquitectura Limpia y Seguridad; Parte 2: Recordatorios de Pago por Correo).
+# Describe el sistema existente tras la Etapa 4 completa: capa de datos y seguridad, recordatorios de pago por correo y recordatorios locales de sesiones.
 app:
   nombre: AgendaTenis
   plataforma: Android nativo
@@ -8,13 +8,13 @@ app:
   interfaz: Jetpack Compose y Material 3 con State Hoisting estricto
   navegacion: Navigation Compose con NavHost y NavController
   sdk: {minimo: 33, objetivo: 37, compilacion: 37}
-  proposito: Organizar jugadores con cuota mensual individual, horarios, canchas, registros de pagos y recordatorios automaticos por correo.
-  almacenamiento: Single Source of Truth (SSOT) con SupabaseAgendaTenisDataSource (Supabase Auth + PostgREST HTTPS) y StateFlow reactivos; tokens de sesion en DataStoreSessionStorage (excluidos de respaldo en la nube); tema global en DataStoreThemeRepository; operaciones de red y persistencia en Dispatchers.IO. InMemoryAgendaTenisDataSource reside exclusivamente en src/test para pruebas unitarias.
-  persistencia_entre_procesos: Backend en Supabase PostgreSQL con politicas RLS por rol, trigger de auto-registro seguro en auth.users y ejecucion programada de tareas mediante Supabase Cron (pg_cron + pg_net + Vault) y Resend.
+  proposito: Organizar jugadores con cuota mensual individual, horarios, canchas, registros de pagos, recordatorios automaticos por correo y avisos locales previos a las sesiones de entrenamiento.
+  almacenamiento: Single Source of Truth (SSOT) con SupabaseAgendaTenisDataSource (Supabase Auth + PostgREST HTTPS) y StateFlow reactivos; tokens de sesion en DataStoreSessionStorage (excluidos de respaldo en la nube); tema global en DataStoreThemeRepository; coach y alarmas locales pendientes en DataStore de notificaciones (tambien excluido de respaldo); operaciones de red y persistencia en Dispatchers.IO. InMemoryAgendaTenisDataSource reside exclusivamente en src/test para pruebas unitarias.
+  persistencia_entre_procesos: Backend en Supabase PostgreSQL con politicas RLS por rol, trigger de auto-registro seguro en auth.users y ejecucion programada de tareas mediante Supabase Cron (pg_cron + pg_net + Vault) y Resend; las sesiones usan AlarmManager local y reprogramacion desde DataStore al reiniciar el dispositivo.
   ui:
     temas: [claro, oscuro, sistema]
     colores: Verde primario, fondos neutros, amarillo para acciones destacadas y rojo para acciones destructivas.
-    componentes: [avatar con iniciales, buscadores, FAB, dias de semana, banner de pago, campana con contador, dialogos de confirmacion, selector de tema global]
+    componentes: [avatar con iniciales, buscadores, FAB, dias de semana, banner de pago, campana con contador, dialogos de confirmacion, selector de tema global, configuracion de recordatorios de sesiones y permisos Android]
     consumo_estado: collectAsStateWithLifecycle() en todas las pantallas.
 
 roles:
@@ -45,7 +45,7 @@ navegacion:
     inicio: Pagos proximos o vencidos con cuota individual, clases de hoy, dialogo de recordatorios y acceso al detalle o registro de pago.
     jugadores: Lista con busqueda, detalle, alta y edicion de cuota individual y correo; supervision y reasignacion para coach principal.
     agenda: Horarios agrupados por dia, formularios y consulta de canchas; filtro por coach para principal.
-    ajustes: Tema global persistente, recordar sesion, dias de anticipacion (1-7 dias) y cierre de sesion.
+    ajustes: Tema global persistente, recordar sesion, dias de anticipacion de pagos (1-7 dias), minutos previos a sesiones (15, 30, 60 o 120), permisos de notificaciones/alarmas y cierre de sesion.
   admin:
     bottom_nav: [Inicio, Coaches, Jugadores, Catalogos, Ajustes]
     inicio: Resumen global de coaches, jugadores y pagos proximos.
@@ -64,7 +64,7 @@ entidades:
   Horario: [id, coachId, canchaId, diaSemana, horaInicio, horaFin]
   Asignacion: [id, jugadorId, horarioId]
   Pago: [id, jugadorId, fecha, monto, observacion]
-  ConfigUsuario: [usuarioId, tema, recordarSesion, diasAnticipacion]
+  ConfigUsuario: [usuarioId, tema, recordarSesion, diasAnticipacion, minutosAnticipacionSesion]
   derivados: [PagoCalculado, RecordatorioItem, ClaseHoyItem, AdminResumen, ResumenCoachGestion]
   backend_envios: [recordatorios_envios: id, jugador_id, tipo_recordatorio, ciclo_fecha_pago, correo_destinatario, valor_mensual, asunto, mensaje, estado, proveedor, proveedor_id, error_mensaje, intentos, creado_en, enviado_en]
 
@@ -85,8 +85,9 @@ arquitectura_mvvm_etapa_3:
         - AgendaTenisRepositoryImpl (logica de negocio, validaciones de dominio, traduccion de DataSourceException a Result<T> y Dispatchers.IO)
         - ThemeRepository (contrato para persistencia global de apariencia)
         - DataStoreThemeRepository (persistencia reactiva del tema en DataStore Preferences)
+        - SessionReminderScheduler (contrato para sincronizar/cancelar avisos desde el repositorio)
     di:
-      - AppContainer / DefaultAppContainer (inyeccion manual de SupabaseConfig, DataStoreSessionStorage, Retrofit, SupabaseAgendaTenisDataSource, Repository y ThemeRepository)
+      - AppContainer / DefaultAppContainer (inyeccion manual de SupabaseConfig, DataStoreSessionStorage, Retrofit, SupabaseAgendaTenisDataSource, Repository, ThemeRepository y SessionReminderScheduler)
       - ViewModelFactory (ViewModelProvider.Factory para instanciar todos los ViewModels desacoplados)
     ui:
       screens:
@@ -100,6 +101,12 @@ arquitectura_mvvm_etapa_3:
         - theme: ThemeViewModel (gestion del estado reactivo del tema global)
       components:
         - SelectorTema (selector unificado para Claro, Oscuro o Sistema)
+    notifications:
+      - SessionReminderPlanner (calcula ocurrencias semanales desde Horario, Asignacion y Jugador en America/Guayaquil)
+      - AndroidSessionReminderScheduler (AlarmManager, PendingIntent estable, respaldo inexacto y DataStore local)
+      - SessionReminderReceiver (valida el coach activo y muestra el aviso local)
+      - SessionReminderSystemReceiver (reprograma tras reinicio/desfase/actualizacion/permisos)
+      - SessionReminderSyncWorker (WorkManager cada 6 horas con red y sesion segura disponible)
       state_hoisting: Estricto. Ningun composable hijo recibe instancias de ViewModel; solo reciben UiState y lambdas () -> Unit o (T) -> Unit.
       ciclo_de_vida: Consumo reactivo seguro mediante collectAsStateWithLifecycle().
       aislamiento_capas: Sin imports de retrofit2, okhttp3, supabase, Room, Firebase, DTOs ni DataSourceException en ui o viewmodel.
@@ -115,7 +122,7 @@ seguridad_y_rls_etapa_4_parte_1:
     - AndroidManifest.xml sin usesCleartextTraffic; solo MainActivity con android:exported="true".
     - SupabaseConfig exige esquema HTTPS en produccion (solo permite localhost/127.0.0.1/[::1] en pruebas locales).
     - Refresh automatico de JWT ante HTTP 401 sincronizado con Mutex en SupabaseAgendaTenisDataSource.
-    - backup_rules.xml y data_extraction_rules.xml excluyen datastore/agendatenis_session.preferences_pb del respaldo en la nube y transferencia.
+     - backup_rules.xml y data_extraction_rules.xml excluyen datastore/agendatenis_session.preferences_pb y datastore/recordatorios_sesiones.preferences_pb del respaldo en la nube y transferencia.
   base_de_datos_y_rls:
     - Migracion supabase/migrations/20261206_complete_schema_and_rls.sql define tablas usuarios, ciudades, canchas, horarios, asignaciones y extension de configuraciones.
     - Trigger handle_new_auth_user() vincula auth.users -> public.usuarios asignando siempre rol='COACH' y configuracion inicial.
@@ -144,6 +151,18 @@ comportamiento_existente:
     - Dos disparadores por ciclo: cuando se aproxima la fecha de pago (1-7 dias segun configuraciones del coach, default 3 -> PROXIMO) y cuando llega el mismo dia de vencimiento (HOY).
     - Idempotencia, concurrencia y reintentos controlados: migracion supabase/migrations/20261207_secure_reminders_and_cron.sql endurece registrar_intento_envio (nunca sobrescribe ENVIADO, bloquea concurrencia de 5 min, limita a 5 reintentos), corrige NOW() en TIMESTAMPTZ, fija search_path y restringe EXECUTE de las 4 RPCs de correo exclusivamente a service_role.
     - Aislamiento y rate limit: cada jugador se procesa de forma independiente con manejo de Resend HTTP 429 (reintento controlado) y pausa de 600 ms entre envios; un fallo en un jugador marca FALLIDO sin detener a los demas.
+  recordatorios_locales_de_sesiones:
+    - Son distintos de los recordatorios de pago por correo; se muestran unicamente en el telefono donde el coach tiene AgendaTenis y permisos de notificacion.
+    - La app genera ocurrencias de las proximas dos semanas desde horarios semanales, asignaciones y jugadores activos del coach autenticado; no existe una entidad de sesion individual.
+    - La anticipacion es individual por ConfigUsuario.minutosAnticipacionSesion; valores de interfaz: 15, 30, 60 o 120 minutos; valor inicial 60.
+    - SessionReminderPlanner calcula en America/Guayaquil y omite sesiones cuyo aviso ya paso.
+    - AndroidSessionReminderScheduler usa AlarmManager.setExactAndAllowWhileIdle y un PendingIntent inmutable con identidad estable por coach, jugador, horario y fecha; ante permiso denegado usa setAndAllowWhileIdle y la puntualidad puede variar.
+    - DataStore recordatorios_sesiones conserva localmente el coach activo y las cargas de las alarmas, sin tokens; se excluye de las copias de seguridad.
+    - SessionReminderReceiver confirma que el coach y la alarma siguen activos antes de publicar la notificacion; el aviso incluye alumno, fecha y hora y abre Agenda.
+    - Las escrituras que afectan horarios, asignaciones, jugadores, anticipacion o cierre/cambio de sesion reconcilian, actualizan o cancelan alarmas; los identificadores estables evitan duplicados.
+    - SessionReminderSystemReceiver reprograma con BOOT_COMPLETED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED y ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED. No usa LOCKED_BOOT_COMPLETED porque el almacenamiento no es device-protected.
+    - WorkManager ejecuta reconciliacion periodica cada 6 horas con red. Para consultar cambios remotos se requiere que la sesion segura pueda restaurarse segun la preferencia existente Recordar sesion; sin tokens persistidos, las alarmas locales guardadas siguen vigentes y la reconciliacion remota se reanuda al iniciar sesion.
+    - La guia de Ajustes explica permisos Android, restricciones de bateria de fabricantes y que Forzar detencion cancela alarmas hasta volver a abrir la app.
   jugadores_y_horarios:
     - Formularios completos (FormJugadorScreen, AdminFormCoachScreen con contrasena inicial en creacion e info de seguridad en edicion, FormPagoScreen, FormHorarioScreen) con validacion de obligatorios, correo, telefono (>=7 digitos), fecha, montos (>0), prevencion de doble toque (isGuardando) y visualizacion de errores en todas las pantallas.
     - Un jugador tiene correo, cuota individual, coach asignado y asignaciones a horarios.
@@ -151,25 +170,35 @@ comportamiento_existente:
     - No elimina ciudades con canchas ni canchas con horarios.
     - Eliminar un jugador con pagos lo inactiva y elimina sus asignaciones para preservar su historial; sin pagos lo borra definitivamente.
     - Reasignar un jugador cambia su coach y conserva las asignaciones existentes.
-  configuracion: Tema reactivo y global persistente con DataStore Preferences, recordarSesion y anticipacion de recordatorios limitada a 1 a 7 dias con valor inicial de 3, sincronizada con Supabase en configuraciones.
+  configuracion: Tema reactivo y global persistente con DataStore Preferences; recordarSesion; anticipacion de recordatorios de pago de 1 a 7 dias (valor inicial 3) y de sesiones de 15, 30, 60 o 120 minutos (valor inicial 60), ambas persistidas por usuario en public.configuraciones; permisos de notificaciones y alarmas gestionados por Android.
 
 verificacion:
-  compilacion: ':app:assembleDebug verificado en Etapa 4 Parte 1 (sin cambios de codigo Android en Parte 2).'
-  pruebas_unitarias_android: ':app:testDebugUnitTest completado en Parte 1 con 37 pruebas aprobadas.'
+  compilacion: ':app:assembleDebug completado exitosamente el 2026-12-07 sobre origin/main 9d3e50b mas los cambios de Etapa 4 Parte 3.'
+  pruebas_unitarias_android: ':app:testDebugUnitTest completado el 2026-12-07 con 39 pruebas aprobadas: reglas de negocio 12, basica 1, formularios/ViewModels 6, Supabase 11, tema 2, arquitectura/ViewModels 5 y planificador de sesiones 2.'
   pruebas_edge_function: 'node --test supabase/functions/enviar-recordatorios/handler.test.ts completado exitosamente con 6 pruebas aprobadas (autorizacion 401, rechazo de metodos/destinatarios cliente 405/400, HTML escapado y datos completos, idempotencia sin duplicado, aislamiento de fallos y reintento HTTP 429, utilidades de seguridad), 0 fallidas.'
   envio_real_resend: 'No probado en vivo en este entorno por ausencia de credenciales reales (RESEND_API_KEY, CRON_SECRET, proyecto Supabase vinculado y CLI supabase).'
-  auditoria_secretos: 'Revision completa de working tree e historial Git sin secretos reales expuestos (solo marcadores de ejemplo en .env.example y README).'
+  pruebas_planificador_sesiones: '2 pruebas unitarias aprobadas: conversion de anticipacion a America/Guayaquil y exclusion de coach/jugador no elegible. No comprueban AlarmManager ni entrega del sistema Android.'
+  pruebas_dispositivo_notificaciones: 'No ejecutadas: por instruccion del usuario no se realizaron simulaciones de interfaz. No se comprobo alarma con app cerrada, reinicio, Doze, permisos reales, edicion/cancelacion en dispositivo ni cambio de coach.'
+  auditoria_secretos: 'El escaneo de esta rama en app, supabase, gradle y Doc no encontro valores con formato de JWT, clave privada Resend o clave secreta Supabase; no se agregaron credenciales. Se conserva la auditoria de seguridad previa de la Etapa 4 Parte 1.'
   cobertura_arquitectura:
     - Flujo UI (Compose) -> ViewModel -> Repository -> DataSource verificado y conectado, con observacion reactiva completa en CoachHomeViewModel, DetalleJugadorViewModel, JugadoresViewModel y AdminHomeViewModel.
     - Single Source of Truth (SSOT) garantizado mediante StateFlow (con rollback de sesion/asignaciones ante fallos de red), DataStoreSessionStorage y DataStoreThemeRepository.
+    - La configuracion minutos_anticipacion_sesion viaja por DTO/Repository/DataSource a public.configuraciones; el repositorio sincroniza alarmas tras autenticacion, restauracion, refresh, config, CRUD de horarios/jugadores/asignaciones y logout.
+    - El receiver usa goAsync y lee solo la instantanea local para validar la cuenta y mostrar la notificacion; no hace consultas de red ni bloquea el hilo principal.
+    - PendingIntent usa FLAG_IMMUTABLE, action y URI estable; la reconciliacion cancela alarmas retiradas y reprograma las existentes sin duplicar su identidad.
+    - Manifest declara POST_NOTIFICATIONS, SCHEDULE_EXACT_ALARM y RECEIVE_BOOT_COMPLETED; no declara USE_EXACT_ALARM ni LOCKED_BOOT_COMPLETED.
+    - La limitacion de sesion no recordada impide que WorkManager consulte datos protegidos remotamente tras cerrar el proceso; las alarmas locales previamente almacenadas pueden seguir disparandose.
     - Dispatchers.IO en todas las operaciones asincronas de red y disco; cero runBlocking/GlobalScope en src/main.
     - DI estructurada con AppContainer y ViewModelFactory sin acoplamiento.
 
 pendientes_externos:
   - Configurar SUPABASE_URL y SUPABASE_ANON_KEY reales en local.properties (actualmente solo contiene sdk.dir).
-  - Ejecutar en orden las migraciones (20261122_initial_schema.sql, 20261206_complete_schema_and_rls.sql y 20261207_secure_reminders_and_cron.sql) en el proyecto real de Supabase y verificar usuarios semilla en auth.users / public.usuarios.
+  - Ejecutar en orden las migraciones (20261122_initial_schema.sql, 20261206_complete_schema_and_rls.sql, 20261207_secure_reminders_and_cron.sql y 20261207_session_reminders.sql) en el proyecto real de Supabase y verificar usuarios semilla en auth.users / public.usuarios. La migracion nueva agrega minutos_anticipacion_sesion a la tabla configuraciones existente.
   - Verificar dominio propio en Resend (si se enviara a correos reales distintos del dueno de la cuenta Resend) y configurar secretos RESEND_API_KEY, RESEND_FROM_EMAIL y CRON_SECRET con supabase secrets set.
   - Desplegar la Edge Function enviar-recordatorios y registrar agendatenis_supabase_url y agendatenis_cron_secret en Supabase Vault para habilitar el cron diario.
   - Probar el envio real hacia un jugador de prueba con correo controlado, verificar un segundo disparo sin duplicados y revisar logs/tabla recordatorios_envios.
-  - Probar la app compilada en emulador o dispositivo fisico conectado contra el proyecto real de Supabase.
-  - Etapa 4 (Parte 3): notificaciones de sesiones con la aplicacion cerrada.
+  - Abrir la app en un dispositivo Android e inspeccionar el ajuste de anticipacion y conceder POST_NOTIFICATIONS y acceso de Alarmas y recordatorios (SCHEDULE_EXACT_ALARM) desde Ajustes del sistema; si se deniega el segundo, se usa el respaldo inexacto.
+  - Ejecutar las pruebas de aceptacion de notificaciones con la app cerrada: reinicio, cierre desde recientes, edicion y cancelacion de horario/asignacion, ausencia de duplicados, cambio de cuenta, permiso denegado y Doze. No se ejecutaron en esta tarea.
+  - Desplegar la migracion nueva en el Supabase real antes de guardar minutos de anticipacion; sin ella, la columna no existe y la escritura de configuracion puede fallar.
+  - WorkManager solo puede consultar y reconciliar cambios del backend cuando la sesion segura se restaura. Para sincronizacion periodica en segundo plano, mantener habilitado Recordar sesion; al deshabilitarlo no se guardan tokens y la reconciliacion remota espera al siguiente inicio de sesion.
+  - Revisar optimizacion de bateria del fabricante. Forzar detencion desde Ajustes cancela alarmas hasta volver a abrir AgendaTenis.
