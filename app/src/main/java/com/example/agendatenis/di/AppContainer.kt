@@ -9,6 +9,9 @@ import com.example.agendatenis.data.repository.AgendaTenisRepositoryImpl
 import com.example.agendatenis.data.repository.DataStoreThemeRepository
 import com.example.agendatenis.data.repository.IAgendaTenisRepository
 import com.example.agendatenis.data.repository.ThemeRepository
+import com.example.agendatenis.data.repository.SessionReminderScheduler
+import com.example.agendatenis.data.repository.NoOpSessionReminderScheduler
+import com.example.agendatenis.notifications.AndroidSessionReminderScheduler
 import com.example.agendatenis.data.repository.themeDataStore
 
 /**
@@ -19,6 +22,7 @@ interface AppContainer {
     val dataSource: AgendaTenisDataSource
     val repository: IAgendaTenisRepository
     fun getThemeRepository(context: Context): ThemeRepository
+    fun getSessionReminderScheduler(context: Context): SessionReminderScheduler
 }
 
 class DefaultAppContainer(
@@ -50,11 +54,17 @@ class DefaultAppContainer(
     private val restApi: SupabaseRestApi by lazy { retrofit.create(SupabaseRestApi::class.java) }
 
     private var themeRepository: ThemeRepository? = null
+    private var sessionReminderScheduler: SessionReminderScheduler? = null
 
     @Synchronized
     override fun getThemeRepository(context: Context): ThemeRepository =
         themeRepository ?: DataStoreThemeRepository(context.applicationContext.themeDataStore)
             .also { themeRepository = it }
+
+    @Synchronized
+    override fun getSessionReminderScheduler(context: Context): SessionReminderScheduler =
+        sessionReminderScheduler ?: AndroidSessionReminderScheduler(context.applicationContext)
+            .also { sessionReminderScheduler = it }
 
     override val dataSource: AgendaTenisDataSource by lazy {
         customDataSource ?: SupabaseAgendaTenisDataSource(
@@ -66,7 +76,11 @@ class DefaultAppContainer(
     }
 
     override val repository: IAgendaTenisRepository by lazy {
-        AgendaTenisRepositoryImpl(dataSource)
+        AgendaTenisRepositoryImpl(
+            dataSource = dataSource,
+            sessionReminderScheduler = appContext?.let(::getSessionReminderScheduler)
+                ?: NoOpSessionReminderScheduler
+        )
     }
 
     companion object {

@@ -19,7 +19,8 @@ import java.util.UUID
  * y garantiza Main-Safety delegando en Dispatchers.IO.
  */
 class AgendaTenisRepositoryImpl(
-    private val dataSource: AgendaTenisDataSource
+    private val dataSource: AgendaTenisDataSource,
+    private val sessionReminderScheduler: SessionReminderScheduler = NoOpSessionReminderScheduler
 ) : IAgendaTenisRepository {
 
     companion object {
@@ -47,6 +48,30 @@ class AgendaTenisRepositoryImpl(
         }
     }
 
+    private suspend fun sincronizarRecordatoriosActuales() {
+        val user = usuarioActual.value ?: return
+        if (user.rol != Rol.COACH) {
+            runCatching { sessionReminderScheduler.cancelarTodas() }
+            return
+        }
+        val config = configs.value[user.id] ?: ConfigUsuario(user.id)
+        runCatching {
+            sessionReminderScheduler.sincronizar(
+                coachId = user.id,
+                minutosAnticipacion = config.minutosAnticipacionSesion,
+                horarios = horarios.value,
+                asignaciones = asignaciones.value,
+                jugadores = jugadores.value
+            )
+        }
+    }
+
+    private suspend fun <T> sincronizarDespuesDeCambio(result: Result<T>): Result<T> {
+        // A write touching a schedule can partially complete before the backend returns an error.
+        sincronizarRecordatoriosActuales()
+        return result
+    }
+
     // --- AUTENTICACIÓN (RF-01, RF-02, RN-21, RN-22, RN-23) ---
     override suspend fun iniciarSesion(
         correo: String,
@@ -60,9 +85,11 @@ class AgendaTenisRepositoryImpl(
         if (!esCorreoValido(correoTrim)) {
             return@withContext Result.failure(Exception("El correo electrónico no tiene un formato válido"))
         }
-        executeSafe {
+        val result = executeSafe {
             dataSource.autenticar(correoTrim, contrasena, recordarSesion)
         }
+        if (result.isSuccess) sincronizarRecordatoriosActuales()
+        result
     }
 
     override suspend fun registrarCoach(
@@ -89,29 +116,37 @@ class AgendaTenisRepositoryImpl(
             return@withContext Result.failure(Exception("Las contraseñas no coinciden"))
         }
 
-        executeSafe {
+        val result = executeSafe {
             dataSource.registrarCoach(nombreTrim, correoTrim, contrasena)
         }
+        if (result.isSuccess) sincronizarRecordatoriosActuales()
+        result
     }
 
     override suspend fun restaurarSesion(): Result<Usuario?> = withContext(Dispatchers.IO) {
-        executeSafe {
+        val result = executeSafe {
             dataSource.restaurarSesion()
         }
+        if (result.getOrNull() != null) sincronizarRecordatoriosActuales()
+        result
     }
 
     override suspend fun refrescarDatos(): Result<Unit> = withContext(Dispatchers.IO) {
-        executeSafe {
+        val result = executeSafe {
             dataSource.refrescarDatos()
         }
+        if (result.isSuccess) sincronizarRecordatoriosActuales()
+        result
     }
 
     override suspend fun cerrarSesion() = withContext(Dispatchers.IO) {
+        runCatching { sessionReminderScheduler.cancelarTodas() }
         dataSource.cerrarSesion()
     }
 
     override suspend fun setUsuarioActual(usuario: Usuario) = withContext(Dispatchers.IO) {
         dataSource.setUsuarioActual(usuario)
+        sincronizarRecordatoriosActuales()
     }
 
     // --- CONFIGURACIÓN (RF-03, RN-08) ---
@@ -135,9 +170,15 @@ class AgendaTenisRepositoryImpl(
             diasAnticipacion = clampedDias,
             minutosAnticipacionSesion = minutosAnticipacionSesion.coerceIn(15, 1440)
         )
-        executeSafe {
+        sincronizarDespuesDeCambio(executeSafe {
             dataSource.updateConfig(nuevaConfig)
-        }
+        })
+    }
+
+    override suspend fun sincronizarRecordatoriosSesion(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (usuarioActual.value == null) return@withContext Result.failure(Exception("No hay sesión activa"))
+        runCatching { sincronizarRecordatoriosActuales() }
+            .fold({ Result.success(Unit) }, { Result.failure(it) })
     }
 
     override suspend fun setBannerMensaje(mensaje: String?) = withContext(Dispatchers.IO) {
@@ -400,7 +441,7 @@ class AgendaTenisRepositoryImpl(
             )
         }
 
-        executeSafe {
+        sincronizarDespuesDeCambio(executeSafe {
             if (id != null) {
                 dataSource.updateJugador(jugador)
             } else {
@@ -416,7 +457,7 @@ class AgendaTenisRepositoryImpl(
             }
             dataSource.replaceAsignacionesForJugador(jugadorId, nuevasAsignaciones)
             jugador
-        }
+        })
     }
 
     override suspend fun eliminarJugador(jugadorId: String): Result<String> = withContext(Dispatchers.IO) {
@@ -424,7 +465,7 @@ class AgendaTenisRepositoryImpl(
             ?: return@withContext Result.failure(Exception("Jugador no encontrado"))
 
         val tienePagos = pagos.value.any { it.jugadorId == jugadorId }
-        executeSafe {
+        sincronizarDespuesDeCambio(executeSafe {
             if (tienePagos) {
                 dataSource.updateJugador(jugador.copy(estado = EstadoJugador.INACTIVO))
                 dataSource.removeAsignacionesPorJugador(jugadorId)
@@ -434,7 +475,7 @@ class AgendaTenisRepositoryImpl(
                 dataSource.removeJugador(jugadorId)
                 "Jugador eliminado definitivamente."
             }
-        }
+        })
     }
 
     // --- GESTIÓN DE HORARIOS (RF-07, RF-18, RN-16, RN-17) ---
@@ -481,14 +522,14 @@ class AgendaTenisRepositoryImpl(
             )
         }
 
-        executeSafe {
+        sincronizarDespuesDeCambio(executeSafe {
             if (id != null) {
                 dataSource.updateHorario(horario)
             } else {
                 dataSource.addHorario(horario)
             }
             horario
-        }
+        })
     }
 
     override suspend fun eliminarHorario(horarioId: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -496,10 +537,10 @@ class AgendaTenisRepositoryImpl(
         if (!existe) {
             return@withContext Result.failure(Exception("Horario no encontrado"))
         }
-        executeSafe {
+        sincronizarDespuesDeCambio(executeSafe {
             dataSource.removeAsignacionesPorHorario(horarioId)
             dataSource.removeHorario(horarioId)
-        }
+        })
     }
 
     // --- ADMIN: CIUDADES Y CANCHAS (A-03, A-04, RN-19) ---
@@ -646,9 +687,9 @@ class AgendaTenisRepositoryImpl(
         val coach = usuarios.value.firstOrNull { it.id == nuevoCoachId && it.rol == Rol.COACH }
             ?: return@withContext Result.failure(Exception("Coach no encontrado"))
 
-        executeSafe {
+        sincronizarDespuesDeCambio(executeSafe {
             dataSource.updateJugador(jugador.copy(coachId = coach.id))
-        }
+        })
     }
 
     override suspend fun obtenerResumenAdmin(): AdminResumen = withContext(Dispatchers.IO) {

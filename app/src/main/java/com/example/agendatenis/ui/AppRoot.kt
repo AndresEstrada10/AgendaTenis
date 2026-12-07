@@ -1,12 +1,28 @@
 package com.example.agendatenis.ui
 
+import android.Manifest
+import android.app.Activity
+import android.app.AlarmManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -14,7 +30,9 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
+import kotlinx.coroutines.launch
 import com.example.agendatenis.data.repository.IAgendaTenisRepository
 import com.example.agendatenis.data.repository.ThemeRepository
 import com.example.agendatenis.di.DefaultAppContainer
@@ -42,8 +60,75 @@ fun AppRoot(
     navController: NavHostController = rememberNavController(),
     themeRepository: ThemeRepository = DefaultAppContainer.getInstance(
         LocalContext.current.applicationContext
-    ).getThemeRepository(LocalContext.current.applicationContext)
+    ).getThemeRepository(LocalContext.current.applicationContext),
+    openAgendaFromReminder: Boolean = false,
+    onReminderNavigationHandled: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+    val alarmManager = remember(context) { context.getSystemService(AlarmManager::class.java) }
+    var notificationsAllowed by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var exactAlarmsAllowed by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms())
+    }
+    var notificationPermissionRequested by remember { mutableStateOf(false) }
+    var showExactAlarmExplanation by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsAllowed = granted
+        if (granted) {
+            val user = repository.usuarioActual.value
+            if (user != null) {
+                val config = repository.configs.value[user.id] ?: com.example.agendatenis.model.ConfigUsuario(user.id)
+                val scheduler = DefaultAppContainer.getInstance(context).getSessionReminderScheduler(context)
+                coroutineScope.launch {
+                    scheduler.sincronizar(user.id, config.minutosAnticipacionSesion, repository.horarios.value,
+                        repository.asignaciones.value, repository.jugadores.value)
+                }
+            }
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsAllowed = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                val previousExactPermission = exactAlarmsAllowed
+                val currentExactPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+                exactAlarmsAllowed = currentExactPermission
+                if (previousExactPermission != currentExactPermission && repository.usuarioActual.value != null) {
+                    coroutineScope.launch { repository.sincronizarRecordatoriosSesion() }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val requestNotificationPermission = {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val activity = context as? Activity
+            val rationale = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.POST_NOTIFICATIONS)
+            } ?: false
+            if (!notificationPermissionRequested || rationale) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (!notificationsAllowed) {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                })
+            }
+            notificationPermissionRequested = true
+        }
+    }
     val viewModelFactory = remember(repository, themeRepository) {
         ViewModelFactory(repository, themeRepository)
     }
@@ -51,6 +136,19 @@ fun AppRoot(
     val themeViewModel: ThemeViewModel = viewModel(factory = viewModelFactory)
     val themeUiState by themeViewModel.uiState.collectAsStateWithLifecycle()
     val usuarioActual by repository.usuarioActual.collectAsStateWithLifecycle()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+
+    LaunchedEffect(openAgendaFromReminder, usuarioActual, currentBackStackEntry?.destination?.route) {
+        if (openAgendaFromReminder && usuarioActual != null &&
+            currentBackStackEntry?.destination?.route != Routes.SPLASH
+        ) {
+            val alreadyOnAgenda = currentBackStackEntry?.arguments?.getString("tab") == CoachTab.AGENDA.name
+            if (usuarioActual?.rol == Rol.COACH && !alreadyOnAgenda) {
+                navController.navigate(Routes.coachMain(CoachTab.AGENDA))
+            }
+            onReminderNavigationHandled()
+        }
+    }
 
     // Esperar la primera lectura evita mostrar un tema distinto al guardado al iniciar.
     if (!themeUiState.cargado) return
@@ -61,6 +159,23 @@ fun AppRoot(
     }
 
     AgendaTenisTheme(darkTheme = isDark) {
+        if (showExactAlarmExplanation) {
+            AlertDialog(
+                onDismissRequest = { showExactAlarmExplanation = false },
+                title = { Text("Permitir alarmas exactas") },
+                text = { Text("Android solicita este permiso especial para intentar avisarte a la hora configurada, incluso en reposo. Si no lo concedes, AgendaTenis usará alarmas con puntualidad variable.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showExactAlarmExplanation = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:${context.packageName}")))
+                        }
+                    }) { Text("Abrir ajustes") }
+                },
+                dismissButton = { TextButton(onClick = { showExactAlarmExplanation = false }) { Text("Ahora no") } }
+            )
+        }
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -104,13 +219,15 @@ fun AppRoot(
                                 if (!navigated) {
                                     navigated = true
                                     val destination = if (user != null) {
-                                        if (user.rol == Rol.ADMIN) Routes.adminMain() else Routes.coachMain()
+                                        if (user.rol == Rol.ADMIN) Routes.adminMain()
+                                        else Routes.coachMain(if (openAgendaFromReminder) CoachTab.AGENDA else CoachTab.INICIO)
                                     } else {
                                         Routes.LOGIN
                                     }
                                     navController.navigate(destination) {
                                         popUpTo(Routes.SPLASH) { inclusive = true }
                                     }
+                                    if (user != null) onReminderNavigationHandled()
                                 }
                             }
                         }
@@ -319,6 +436,11 @@ fun AppRoot(
                                         onCambiarTema = themeViewModel::cambiarTema,
                                         onCambiarRecordarSesion = configCoachViewModel::cambiarRecordarSesion,
                                         onCambiarDiasAnticipacion = configCoachViewModel::cambiarDiasAnticipacion,
+                                        onCambiarMinutosAnticipacionSesion = configCoachViewModel::cambiarMinutosAnticipacionSesion,
+                                        notificacionesPermitidas = notificationsAllowed,
+                                        alarmasExactasPermitidas = exactAlarmsAllowed,
+                                        onSolicitarPermisoNotificaciones = requestNotificationPermission,
+                                        onSolicitarPermisoAlarmasExactas = { showExactAlarmExplanation = true },
                                         onSetMostrarConfirmarLogout = configCoachViewModel::setMostrarConfirmarLogout,
                                         onCerrarSesion = {
                                             configCoachViewModel.cerrarSesion {

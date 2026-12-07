@@ -778,17 +778,20 @@ fun ConfiguracionCoachScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf(15, 30, 60, 120).forEach { minutos ->
+                    listOf(listOf(15, 30), listOf(60, 120)).forEach { fila ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            fila.forEach { minutos ->
                             FilterChip(
+                                modifier = Modifier.weight(1f),
                                 selected = uiState.minutosAnticipacionSesion == minutos,
                                 onClick = { onCambiarMinutosAnticipacionSesion(minutos) },
                                 label = { Text(if (minutos >= 60) "${minutos / 60} h" else "$minutos min") }
                             )
+                            }
                         }
                     }
                     Text(
