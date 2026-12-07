@@ -3,9 +3,11 @@ package com.example.agendatenis.data.datasource
 import com.example.agendatenis.model.*
 import kotlinx.coroutines.flow.StateFlow
 
+class DataSourceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 /**
  * Contrato de la fuente de datos (Data Source) para AgendaTenis.
- * Aplica el principio de Single Source of Truth (SSOT).
+ * Aplica el principio de Single Source of Truth (SSOT) sin exponer detalles de librerías externas.
  */
 interface AgendaTenisDataSource {
     val usuarios: StateFlow<List<Usuario>>
@@ -18,6 +20,14 @@ interface AgendaTenisDataSource {
     val configs: StateFlow<Map<String, ConfigUsuario>>
     val usuarioActual: StateFlow<Usuario?>
     val bannerMensaje: StateFlow<String?>
+
+    // Autenticación, sesión y sincronización
+    suspend fun autenticar(correo: String, contrasena: String, recordarSesion: Boolean = true): Usuario
+    suspend fun registrarCoach(nombre: String, correo: String, contrasena: String): Usuario
+    suspend fun crearCoachAdmin(nombre: String, correo: String, contrasena: String, estado: EstadoUsuario): Usuario
+    suspend fun restaurarSesion(): Usuario?
+    suspend fun cerrarSesion()
+    suspend fun refrescarDatos()
 
     suspend fun setUsuarios(usuarios: List<Usuario>)
     suspend fun addUsuario(usuario: Usuario)

@@ -1,6 +1,7 @@
 package com.example.agendatenis.data.repository
 
 import com.example.agendatenis.data.datasource.AgendaTenisDataSource
+import com.example.agendatenis.data.datasource.DataSourceException
 import com.example.agendatenis.model.*
 import com.example.agendatenis.repository.AdminResumen
 import kotlinx.coroutines.Dispatchers
@@ -9,14 +10,21 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 /**
  * Implementación del repositorio de AgendaTenis.
- * Aplica lógica de negocio y coordina el acceso al DataSource mediante Dispatchers.IO.
+ * Actúa como única fuente de verdad (SSOT) sobre los StateFlows del DataSource,
+ * aplica reglas de negocio, traduce errores de red/backend a Result<T> de dominio
+ * y garantiza Main-Safety delegando en Dispatchers.IO.
  */
 class AgendaTenisRepositoryImpl(
     private val dataSource: AgendaTenisDataSource
 ) : IAgendaTenisRepository {
+
+    companion object {
+        fun esCorreoValido(correo: String): Boolean = IAgendaTenisRepository.esCorreoValido(correo)
+    }
 
     override val usuarios: StateFlow<List<Usuario>> = dataSource.usuarios
     override val ciudades: StateFlow<List<Ciudad>> = dataSource.ciudades
@@ -29,26 +37,33 @@ class AgendaTenisRepositoryImpl(
     override val usuarioActual: StateFlow<Usuario?> = dataSource.usuarioActual
     override val bannerMensaje: StateFlow<String?> = dataSource.bannerMensaje
 
-    // --- AUTENTICACIÓN (RF-01, RF-02, RN-21, RN-22, RN-23) ---
-    override suspend fun iniciarSesion(correo: String, contrasena: String): Result<Usuario> =
-        withContext(Dispatchers.IO) {
-            val user = usuarios.value.firstOrNull {
-                it.correo.trim().equals(correo.trim(), ignoreCase = true) ||
-                        (it.rol == Rol.ADMIN && correo.trim().equals("admin@agendatenis.com", ignoreCase = true)) ||
-                        (it.id == "user_coach_1" && (correo.trim().equals("coach@agendatenis.com", ignoreCase = true) || correo.trim().equals("carlos@agendatenis.com", ignoreCase = true)))
-            } ?: return@withContext Result.failure(Exception("El correo no se encuentra registrado"))
-
-            if (user.contrasena != contrasena) {
-                return@withContext Result.failure(Exception("Contraseña incorrecta"))
-            }
-
-            if (user.estado == EstadoUsuario.INACTIVO) {
-                return@withContext Result.failure(Exception("Esta cuenta de usuario ha sido desactivada. Comuníquese con el administrador."))
-            }
-
-            dataSource.setUsuarioActual(user)
-            Result.success(user)
+    private suspend inline fun <T> executeSafe(crossinline block: suspend () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (e: DataSourceException) {
+            Result.failure(Exception(e.message ?: "Error al conectar con el servidor"))
+        } catch (e: Exception) {
+            Result.failure(Exception(e.message ?: "Ocurrió un error inesperado"))
         }
+    }
+
+    // --- AUTENTICACIÓN (RF-01, RF-02, RN-21, RN-22, RN-23) ---
+    override suspend fun iniciarSesion(
+        correo: String,
+        contrasena: String,
+        recordarSesion: Boolean
+    ): Result<Usuario> = withContext(Dispatchers.IO) {
+        val correoTrim = correo.trim()
+        if (correoTrim.isBlank() || contrasena.isBlank()) {
+            return@withContext Result.failure(Exception("Ingrese correo y contraseña"))
+        }
+        if (!esCorreoValido(correoTrim)) {
+            return@withContext Result.failure(Exception("El correo electrónico no tiene un formato válido"))
+        }
+        executeSafe {
+            dataSource.autenticar(correoTrim, contrasena, recordarSesion)
+        }
+    }
 
     override suspend fun registrarCoach(
         nombre: String,
@@ -56,39 +71,43 @@ class AgendaTenisRepositoryImpl(
         contrasena: String,
         confirmarContrasena: String
     ): Result<Usuario> = withContext(Dispatchers.IO) {
-        if (nombre.isBlank() || correo.isBlank() || contrasena.isBlank()) {
+        val nombreTrim = nombre.trim()
+        val correoTrim = correo.trim().lowercase()
+        if (nombreTrim.isBlank() || correoTrim.isBlank() || contrasena.isBlank()) {
             return@withContext Result.failure(Exception("Todos los campos son obligatorios"))
         }
-
-        if (usuarios.value.any { it.correo.trim().equals(correo.trim(), ignoreCase = true) }) {
+        if (!esCorreoValido(correoTrim)) {
+            return@withContext Result.failure(Exception("El correo electrónico no tiene un formato válido"))
+        }
+        if (usuarios.value.any { it.correo.trim().equals(correoTrim, ignoreCase = true) }) {
             return@withContext Result.failure(Exception("El correo ya está registrado en el sistema"))
         }
-
         if (contrasena.length < 6) {
             return@withContext Result.failure(Exception("La contraseña debe tener al menos 6 caracteres"))
         }
-
         if (contrasena != confirmarContrasena) {
             return@withContext Result.failure(Exception("Las contraseñas no coinciden"))
         }
 
-        val nuevoCoach = Usuario(
-            id = "user_coach_${System.currentTimeMillis()}",
-            nombre = nombre.trim(),
-            correo = correo.trim().lowercase(),
-            contrasena = contrasena,
-            rol = Rol.COACH,
-            estado = EstadoUsuario.ACTIVO
-        )
+        executeSafe {
+            dataSource.registrarCoach(nombreTrim, correoTrim, contrasena)
+        }
+    }
 
-        dataSource.addUsuario(nuevoCoach)
-        dataSource.updateConfig(ConfigUsuario(usuarioId = nuevoCoach.id))
-        dataSource.setUsuarioActual(nuevoCoach)
-        Result.success(nuevoCoach)
+    override suspend fun restaurarSesion(): Result<Usuario?> = withContext(Dispatchers.IO) {
+        executeSafe {
+            dataSource.restaurarSesion()
+        }
+    }
+
+    override suspend fun refrescarDatos(): Result<Unit> = withContext(Dispatchers.IO) {
+        executeSafe {
+            dataSource.refrescarDatos()
+        }
     }
 
     override suspend fun cerrarSesion() = withContext(Dispatchers.IO) {
-        dataSource.setUsuarioActual(null)
+        dataSource.cerrarSesion()
     }
 
     override suspend fun setUsuarioActual(usuario: Usuario) = withContext(Dispatchers.IO) {
@@ -105,8 +124,8 @@ class AgendaTenisRepositoryImpl(
         tema: TemaApp,
         recordarSesion: Boolean,
         diasAnticipacion: Int
-    ) = withContext(Dispatchers.IO) {
-        val user = usuarioActual.value ?: return@withContext
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val user = usuarioActual.value ?: return@withContext Result.failure(Exception("No hay sesión activa"))
         val clampedDias = diasAnticipacion.coerceIn(1, 7)
         val nuevaConfig = ConfigUsuario(
             usuarioId = user.id,
@@ -114,7 +133,9 @@ class AgendaTenisRepositoryImpl(
             recordarSesion = recordarSesion,
             diasAnticipacion = clampedDias
         )
-        dataSource.updateConfig(nuevaConfig)
+        executeSafe {
+            dataSource.updateConfig(nuevaConfig)
+        }
     }
 
     override suspend fun setBannerMensaje(mensaje: String?) = withContext(Dispatchers.IO) {
@@ -261,7 +282,7 @@ class AgendaTenisRepositoryImpl(
         monto: Double,
         observacion: String?
     ): Result<Pago> = withContext(Dispatchers.IO) {
-        if (monto <= 0) {
+        if (!monto.isFinite() || monto <= 0) {
             return@withContext Result.failure(Exception("El monto debe ser mayor a 0"))
         }
 
@@ -269,16 +290,18 @@ class AgendaTenisRepositoryImpl(
             ?: return@withContext Result.failure(Exception("Jugador no encontrado"))
 
         val nuevoPago = Pago(
-            id = "pago_${System.currentTimeMillis()}",
+            id = "pago_${UUID.randomUUID()}",
             jugadorId = jugadorId,
             fecha = fecha,
             monto = monto,
-            observacion = observacion?.takeIf { it.isNotBlank() }
+            observacion = observacion?.trim()?.takeIf { it.isNotBlank() }
         )
 
-        dataSource.addPago(nuevoPago)
-        dataSource.setBannerMensaje("Pago registrado exitosamente para ${jugador.nombre}")
-        Result.success(nuevoPago)
+        executeSafe {
+            dataSource.addPago(nuevoPago)
+            dataSource.setBannerMensaje("Pago registrado exitosamente para ${jugador.nombre}")
+            nuevoPago
+        }
     }
 
     override suspend fun actualizarPago(
@@ -287,7 +310,7 @@ class AgendaTenisRepositoryImpl(
         monto: Double,
         observacion: String?
     ): Result<Pago> = withContext(Dispatchers.IO) {
-        if (monto <= 0) {
+        if (!monto.isFinite() || monto <= 0) {
             return@withContext Result.failure(Exception("El monto debe ser mayor a 0"))
         }
         val pagoActual = pagos.value.firstOrNull { it.id == pagoId }
@@ -296,10 +319,12 @@ class AgendaTenisRepositoryImpl(
         val pagoActualizado = pagoActual.copy(
             fecha = fecha,
             monto = monto,
-            observacion = observacion?.takeIf { it.isNotBlank() }
+            observacion = observacion?.trim()?.takeIf { it.isNotBlank() }
         )
-        dataSource.updatePago(pagoActualizado)
-        Result.success(pagoActualizado)
+        executeSafe {
+            dataSource.updatePago(pagoActualizado)
+            pagoActualizado
+        }
     }
 
     override suspend fun eliminarPago(pagoId: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -307,8 +332,9 @@ class AgendaTenisRepositoryImpl(
         if (!existe) {
             return@withContext Result.failure(Exception("Pago no encontrado"))
         }
-        dataSource.removePago(pagoId)
-        Result.success(Unit)
+        executeSafe {
+            dataSource.removePago(pagoId)
+        }
     }
 
     override suspend fun obtenerPagosPorJugador(jugadorId: String): List<Pago> =
@@ -327,23 +353,34 @@ class AgendaTenisRepositoryImpl(
         coachId: String,
         horariosIds: List<String>
     ): Result<Jugador> = withContext(Dispatchers.IO) {
-        if (nombre.isBlank()) return@withContext Result.failure(Exception("El nombre es obligatorio"))
-        if (telefono.isBlank()) return@withContext Result.failure(Exception("El teléfono es obligatorio"))
-        if (correo.isBlank() || !correo.contains("@")) {
+        val nombreTrim = nombre.trim()
+        val telefonoTrim = telefono.trim()
+        val correoNorm = correo.trim().lowercase()
+
+        if (nombreTrim.isBlank()) return@withContext Result.failure(Exception("El nombre es obligatorio"))
+        val digitosTelefono = telefonoTrim.count { it.isDigit() }
+        val formatoTelefonoValido = telefonoTrim.all { it.isDigit() || it in " +-()" }
+        if (telefonoTrim.isBlank() || digitosTelefono < 7 || !formatoTelefonoValido) {
+            return@withContext Result.failure(Exception("El teléfono es obligatorio y debe contener al menos 7 dígitos válidos"))
+        }
+        if (!esCorreoValido(correoNorm)) {
             return@withContext Result.failure(Exception("El correo electrónico es obligatorio y debe tener un formato válido"))
         }
-        if (valorMensual <= 0) {
+        if (!valorMensual.isFinite() || valorMensual <= 0) {
             return@withContext Result.failure(Exception("El valor mensual individual debe ser mayor a 0"))
         }
+        if (coachId.isBlank()) {
+            return@withContext Result.failure(Exception("Debe seleccionar un coach responsable"))
+        }
 
-        val jugadorId = id ?: "jug_${System.currentTimeMillis()}"
+        val jugadorId = id ?: "jug_${UUID.randomUUID()}"
         val jugador = if (id != null) {
             val existente = jugadores.value.firstOrNull { it.id == id }
                 ?: return@withContext Result.failure(Exception("Jugador no encontrado"))
             existente.copy(
-                nombre = nombre.trim(),
-                telefono = telefono.trim(),
-                correo = correo.trim().lowercase(),
+                nombre = nombreTrim,
+                telefono = telefonoTrim,
+                correo = correoNorm,
                 fechaInicio = fechaInicio,
                 valorMensual = valorMensual,
                 coachId = coachId
@@ -351,9 +388,9 @@ class AgendaTenisRepositoryImpl(
         } else {
             Jugador(
                 id = jugadorId,
-                nombre = nombre.trim(),
-                telefono = telefono.trim(),
-                correo = correo.trim().lowercase(),
+                nombre = nombreTrim,
+                telefono = telefonoTrim,
+                correo = correoNorm,
                 fechaInicio = fechaInicio,
                 valorMensual = valorMensual,
                 coachId = coachId,
@@ -361,22 +398,23 @@ class AgendaTenisRepositoryImpl(
             )
         }
 
-        if (id != null) {
-            dataSource.updateJugador(jugador)
-        } else {
-            dataSource.addJugador(jugador)
-        }
+        executeSafe {
+            if (id != null) {
+                dataSource.updateJugador(jugador)
+            } else {
+                dataSource.addJugador(jugador)
+            }
 
-        val nuevasAsignaciones = horariosIds.map { horarioId ->
-            Asignacion(
-                id = "asig_${System.currentTimeMillis()}_${horarioId}",
-                jugadorId = jugadorId,
-                horarioId = horarioId
-            )
+            val nuevasAsignaciones = horariosIds.distinct().map { horarioId ->
+                Asignacion(
+                    id = "asig_${UUID.randomUUID()}",
+                    jugadorId = jugadorId,
+                    horarioId = horarioId
+                )
+            }
+            dataSource.replaceAsignacionesForJugador(jugadorId, nuevasAsignaciones)
+            jugador
         }
-        dataSource.replaceAsignacionesForJugador(jugadorId, nuevasAsignaciones)
-
-        Result.success(jugador)
     }
 
     override suspend fun eliminarJugador(jugadorId: String): Result<String> = withContext(Dispatchers.IO) {
@@ -384,14 +422,16 @@ class AgendaTenisRepositoryImpl(
             ?: return@withContext Result.failure(Exception("Jugador no encontrado"))
 
         val tienePagos = pagos.value.any { it.jugadorId == jugadorId }
-        if (tienePagos) {
-            dataSource.updateJugador(jugador.copy(estado = EstadoJugador.INACTIVO))
-            dataSource.removeAsignacionesPorJugador(jugadorId)
-            Result.success("El jugador tiene pagos registrados, por lo que fue marcado como INACTIVO para preservar su historial.")
-        } else {
-            dataSource.removeJugador(jugadorId)
-            dataSource.removeAsignacionesPorJugador(jugadorId)
-            Result.success("Jugador eliminado definitivamente.")
+        executeSafe {
+            if (tienePagos) {
+                dataSource.updateJugador(jugador.copy(estado = EstadoJugador.INACTIVO))
+                dataSource.removeAsignacionesPorJugador(jugadorId)
+                "El jugador tiene pagos registrados, por lo que fue marcado como INACTIVO para preservar su historial."
+            } else {
+                dataSource.removeAsignacionesPorJugador(jugadorId)
+                dataSource.removeJugador(jugadorId)
+                "Jugador eliminado definitivamente."
+            }
         }
     }
 
@@ -404,6 +444,12 @@ class AgendaTenisRepositoryImpl(
         horaInicio: LocalTime,
         horaFin: LocalTime
     ): Result<Horario> = withContext(Dispatchers.IO) {
+        if (coachId.isBlank()) {
+            return@withContext Result.failure(Exception("Debe seleccionar un coach"))
+        }
+        if (canchaId.isBlank()) {
+            return@withContext Result.failure(Exception("Debe seleccionar una cancha"))
+        }
         if (!horaFin.isAfter(horaInicio)) {
             return@withContext Result.failure(Exception("La hora de fin debe ser posterior a la hora de inicio"))
         }
@@ -424,7 +470,7 @@ class AgendaTenisRepositoryImpl(
             existente.copy(coachId = coachId, canchaId = canchaId, diaSemana = diaSemana, horaInicio = horaInicio, horaFin = horaFin)
         } else {
             Horario(
-                id = "hor_${System.currentTimeMillis()}",
+                id = "hor_${UUID.randomUUID()}",
                 coachId = coachId,
                 canchaId = canchaId,
                 diaSemana = diaSemana,
@@ -433,47 +479,65 @@ class AgendaTenisRepositoryImpl(
             )
         }
 
-        if (id != null) {
-            dataSource.updateHorario(horario)
-        } else {
-            dataSource.addHorario(horario)
+        executeSafe {
+            if (id != null) {
+                dataSource.updateHorario(horario)
+            } else {
+                dataSource.addHorario(horario)
+            }
+            horario
         }
-
-        Result.success(horario)
     }
 
     override suspend fun eliminarHorario(horarioId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        dataSource.removeHorario(horarioId)
-        dataSource.removeAsignacionesPorHorario(horarioId)
-        Result.success(Unit)
+        val existe = horarios.value.any { it.id == horarioId }
+        if (!existe) {
+            return@withContext Result.failure(Exception("Horario no encontrado"))
+        }
+        executeSafe {
+            dataSource.removeAsignacionesPorHorario(horarioId)
+            dataSource.removeHorario(horarioId)
+        }
     }
 
     // --- ADMIN: CIUDADES Y CANCHAS (A-03, A-04, RN-19) ---
     override suspend fun guardarCiudad(id: String?, nombre: String): Result<Ciudad> = withContext(Dispatchers.IO) {
-        if (nombre.isBlank()) return@withContext Result.failure(Exception("El nombre de la ciudad es obligatorio"))
+        val nombreTrim = nombre.trim()
+        if (nombreTrim.isBlank()) return@withContext Result.failure(Exception("El nombre de la ciudad es obligatorio"))
+        val duplicada = ciudades.value.any { it.id != id && it.nombre.trim().equals(nombreTrim, ignoreCase = true) }
+        if (duplicada) {
+            return@withContext Result.failure(Exception("Ya existe una ciudad con ese nombre"))
+        }
+
         val ciudad = if (id != null) {
             val existente = ciudades.value.firstOrNull { it.id == id }
                 ?: return@withContext Result.failure(Exception("Ciudad no encontrada"))
-            existente.copy(nombre = nombre.trim())
+            existente.copy(nombre = nombreTrim)
         } else {
-            Ciudad(id = "ciu_${System.currentTimeMillis()}", nombre = nombre.trim())
+            Ciudad(id = "ciu_${UUID.randomUUID()}", nombre = nombreTrim)
         }
 
-        if (id != null) {
-            dataSource.updateCiudad(ciudad)
-        } else {
-            dataSource.addCiudad(ciudad)
+        executeSafe {
+            if (id != null) {
+                dataSource.updateCiudad(ciudad)
+            } else {
+                dataSource.addCiudad(ciudad)
+            }
+            ciudad
         }
-        Result.success(ciudad)
     }
 
     override suspend fun eliminarCiudad(ciudadId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (ciudades.value.none { it.id == ciudadId }) {
+            return@withContext Result.failure(Exception("Ciudad no encontrada"))
+        }
         val tieneCanchas = canchas.value.any { it.ciudadId == ciudadId }
         if (tieneCanchas) {
             return@withContext Result.failure(Exception("No se puede eliminar la ciudad porque tiene canchas asociadas"))
         }
-        dataSource.removeCiudad(ciudadId)
-        Result.success(Unit)
+        executeSafe {
+            dataSource.removeCiudad(ciudadId)
+        }
     }
 
     override suspend fun guardarCancha(
@@ -482,37 +546,44 @@ class AgendaTenisRepositoryImpl(
         referencia: String?,
         ciudadId: String
     ): Result<Cancha> = withContext(Dispatchers.IO) {
-        if (nombre.isBlank()) return@withContext Result.failure(Exception("El nombre de la cancha es obligatorio"))
+        val nombreTrim = nombre.trim()
+        if (nombreTrim.isBlank()) return@withContext Result.failure(Exception("El nombre de la cancha es obligatorio"))
         if (ciudadId.isBlank()) return@withContext Result.failure(Exception("Debe seleccionar una ciudad"))
 
         val cancha = if (id != null) {
             val existente = canchas.value.firstOrNull { it.id == id }
                 ?: return@withContext Result.failure(Exception("Cancha no encontrada"))
-            existente.copy(nombre = nombre.trim(), referencia = referencia?.trim(), ciudadId = ciudadId)
+            existente.copy(nombre = nombreTrim, referencia = referencia?.trim()?.takeIf { it.isNotBlank() }, ciudadId = ciudadId)
         } else {
             Cancha(
-                id = "can_${System.currentTimeMillis()}",
-                nombre = nombre.trim(),
-                referencia = referencia?.trim(),
+                id = "can_${UUID.randomUUID()}",
+                nombre = nombreTrim,
+                referencia = referencia?.trim()?.takeIf { it.isNotBlank() },
                 ciudadId = ciudadId
             )
         }
 
-        if (id != null) {
-            dataSource.updateCancha(cancha)
-        } else {
-            dataSource.addCancha(cancha)
+        executeSafe {
+            if (id != null) {
+                dataSource.updateCancha(cancha)
+            } else {
+                dataSource.addCancha(cancha)
+            }
+            cancha
         }
-        Result.success(cancha)
     }
 
     override suspend fun eliminarCancha(canchaId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (canchas.value.none { it.id == canchaId }) {
+            return@withContext Result.failure(Exception("Cancha no encontrada"))
+        }
         val tieneHorarios = horarios.value.any { it.canchaId == canchaId }
         if (tieneHorarios) {
             return@withContext Result.failure(Exception("No se puede eliminar la cancha porque tiene horarios programados"))
         }
-        dataSource.removeCancha(canchaId)
-        Result.success(Unit)
+        executeSafe {
+            dataSource.removeCancha(canchaId)
+        }
     }
 
     // --- ADMIN: GESTIÓN DE COACHES (A-02, RN-21) ---
@@ -523,39 +594,44 @@ class AgendaTenisRepositoryImpl(
         contrasena: String,
         estado: EstadoUsuario
     ): Result<Usuario> = withContext(Dispatchers.IO) {
-        if (nombre.isBlank() || correo.isBlank()) {
+        val nombreTrim = nombre.trim()
+        val correoNorm = correo.trim().lowercase()
+        if (nombreTrim.isBlank() || correoNorm.isBlank()) {
             return@withContext Result.failure(Exception("El nombre y correo son obligatorios"))
+        }
+        if (!esCorreoValido(correoNorm)) {
+            return@withContext Result.failure(Exception("El correo electrónico no tiene un formato válido"))
         }
 
         if (id == null) {
-            if (usuarios.value.any { it.correo.trim().equals(correo.trim(), ignoreCase = true) }) {
+            if (usuarios.value.any { it.correo.trim().equals(correoNorm, ignoreCase = true) }) {
                 return@withContext Result.failure(Exception("El correo ya está registrado"))
             }
             if (contrasena.length < 6) {
                 return@withContext Result.failure(Exception("La contraseña debe tener al menos 6 caracteres"))
             }
-            val nuevo = Usuario(
-                id = "user_coach_${System.currentTimeMillis()}",
-                nombre = nombre.trim(),
-                correo = correo.trim().lowercase(),
-                contrasena = contrasena,
-                rol = Rol.COACH,
-                estado = estado
-            )
-            dataSource.addUsuario(nuevo)
-            dataSource.updateConfig(ConfigUsuario(nuevo.id))
-            Result.success(nuevo)
+            executeSafe {
+                dataSource.crearCoachAdmin(nombreTrim, correoNorm, contrasena, estado)
+            }
         } else {
             val existente = usuarios.value.firstOrNull { it.id == id }
                 ?: return@withContext Result.failure(Exception("Usuario no encontrado"))
+            if (usuarios.value.any { it.id != id && it.correo.trim().equals(correoNorm, ignoreCase = true) }) {
+                return@withContext Result.failure(Exception("El correo ya está registrado por otro usuario"))
+            }
+            if (contrasena.isNotBlank() && contrasena.length < 6) {
+                return@withContext Result.failure(Exception("La contraseña debe tener al menos 6 caracteres"))
+            }
             val actualizado = existente.copy(
-                nombre = nombre.trim(),
-                correo = correo.trim().lowercase(),
+                nombre = nombreTrim,
+                correo = correoNorm,
                 contrasena = if (contrasena.isNotBlank()) contrasena else existente.contrasena,
                 estado = estado
             )
-            dataSource.updateUsuario(actualizado)
-            Result.success(actualizado)
+            executeSafe {
+                dataSource.updateUsuario(actualizado)
+                actualizado
+            }
         }
     }
 
@@ -568,8 +644,9 @@ class AgendaTenisRepositoryImpl(
         val coach = usuarios.value.firstOrNull { it.id == nuevoCoachId && it.rol == Rol.COACH }
             ?: return@withContext Result.failure(Exception("Coach no encontrado"))
 
-        dataSource.updateJugador(jugador.copy(coachId = nuevoCoachId))
-        Result.success(Unit)
+        executeSafe {
+            dataSource.updateJugador(jugador.copy(coachId = coach.id))
+        }
     }
 
     override suspend fun obtenerResumenAdmin(): AdminResumen = withContext(Dispatchers.IO) {

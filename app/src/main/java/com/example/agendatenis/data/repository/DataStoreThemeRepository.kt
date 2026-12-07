@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.agendatenis.model.TemaApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -22,11 +23,14 @@ class DataStoreThemeRepository(
 ) : ThemeRepository {
     private val temaKey = stringPreferencesKey("tema_global")
 
-    override val tema = dataStore.data.catch { error ->
-        if (error is IOException) emit(emptyPreferences()) else throw error
-    }.map { preferences ->
-        TemaApp.entries.firstOrNull { it.name == preferences[temaKey] }
-    }
+    override val tema = dataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { preferences ->
+            TemaApp.entries.firstOrNull { it.name == preferences[temaKey] }
+        }
+        .flowOn(Dispatchers.IO)
 
     override suspend fun guardarTema(tema: TemaApp?) = withContext(Dispatchers.IO) {
         dataStore.edit { preferences ->

@@ -12,6 +12,15 @@ import java.time.LocalTime
  */
 interface IAgendaTenisRepository {
 
+    companion object {
+        private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+
+        fun esCorreoValido(correo: String): Boolean {
+            val trimmed = correo.trim()
+            return trimmed.isNotEmpty() && !trimmed.contains(" ") && EMAIL_REGEX.matches(trimmed)
+        }
+    }
+
     // Flujos reactivos (SSOT)
     val usuarios: StateFlow<List<Usuario>>
     val ciudades: StateFlow<List<Ciudad>>
@@ -25,14 +34,16 @@ interface IAgendaTenisRepository {
     val bannerMensaje: StateFlow<String?>
 
     // Autenticación y Sesión
-    suspend fun iniciarSesion(correo: String, contrasena: String): Result<Usuario>
+    suspend fun iniciarSesion(correo: String, contrasena: String, recordarSesion: Boolean = true): Result<Usuario>
     suspend fun registrarCoach(nombre: String, correo: String, contrasena: String, confirmarContrasena: String): Result<Usuario>
+    suspend fun restaurarSesion(): Result<Usuario?>
+    suspend fun refrescarDatos(): Result<Unit>
     suspend fun cerrarSesion()
     suspend fun setUsuarioActual(usuario: Usuario)
 
     // Configuración
     suspend fun obtenerConfigActual(): ConfigUsuario
-    suspend fun actualizarConfig(tema: TemaApp, recordarSesion: Boolean, diasAnticipacion: Int)
+    suspend fun actualizarConfig(tema: TemaApp, recordarSesion: Boolean, diasAnticipacion: Int): Result<Unit>
     suspend fun setBannerMensaje(mensaje: String?)
 
     // Cálculos de Negocio
