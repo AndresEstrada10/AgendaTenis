@@ -1,5 +1,5 @@
-# Estado verificado contra el codigo fuente el 2026-12-06.
-# Describe el sistema existente tras la implementacion de la Etapa 4 (Parte 1: Capa de Datos Real con Supabase, Arquitectura Limpia y Seguridad).
+# Estado verificado contra el codigo fuente el 2026-12-07.
+# Describe el sistema existente tras la implementacion de la Etapa 4 (Parte 1: Capa de Datos Real con Supabase, Arquitectura Limpia y Seguridad; Parte 2: Recordatorios de Pago por Correo).
 app:
   nombre: AgendaTenis
   plataforma: Android nativo
@@ -10,7 +10,7 @@ app:
   sdk: {minimo: 33, objetivo: 37, compilacion: 37}
   proposito: Organizar jugadores con cuota mensual individual, horarios, canchas, registros de pagos y recordatorios automaticos por correo.
   almacenamiento: Single Source of Truth (SSOT) con SupabaseAgendaTenisDataSource (Supabase Auth + PostgREST HTTPS) y StateFlow reactivos; tokens de sesion en DataStoreSessionStorage (excluidos de respaldo en la nube); tema global en DataStoreThemeRepository; operaciones de red y persistencia en Dispatchers.IO. InMemoryAgendaTenisDataSource reside exclusivamente en src/test para pruebas unitarias.
-  persistencia_entre_procesos: Backend en Supabase PostgreSQL con politicas RLS por rol, trigger de auto-registro seguro en auth.users y ejecucion programada de tareas mediante Supabase Cron y Resend.
+  persistencia_entre_procesos: Backend en Supabase PostgreSQL con politicas RLS por rol, trigger de auto-registro seguro en auth.users y ejecucion programada de tareas mediante Supabase Cron (pg_cron + pg_net + Vault) y Resend.
   ui:
     temas: [claro, oscuro, sistema]
     colores: Verde primario, fondos neutros, amarillo para acciones destacadas y rojo para acciones destructivas.
@@ -137,12 +137,13 @@ comportamiento_existente:
     - Permite consultar, editar y eliminar pagos y recalcula el estado de vencimiento.
     - Recordatorios internos calculados y mostrados dentro de la app (campana y tarjetas), reflejando la cuota individual.
   recordatorios_automaticos_por_correo:
-    - Revision diaria automatizada con Supabase Cron a las 08:00 AM hora America/Guayaquil (13:00 UTC), funcionando incluso con la app cerrada.
-    - Supabase Edge Function (enviar-recordatorios) en TypeScript/Deno calcula los ciclos y procesa los envios mediante Resend.
-    - Dos disparadores por ciclo: cuando se aproxima la fecha de pago (1-7 dias, def 3) y cuando llega el mismo dia de vencimiento.
-    - Correos transaccionales enriquecidos con nombre del jugador, motivo del recordatorio, fecha de vencimiento y cuota mensual individual.
-    - Idempotencia y prevencion estricta de duplicados mediante la tabla recordatorios_envios y restriccion UNIQUE(jugador_id, ciclo_fecha_pago, tipo_recordatorio).
-    - Estado de envio condicionado a confirmacion efectiva del proveedor Resend (HTTP 200/201 + ID retornado); no se marca como enviado en caso de fallo.
+    - Revision diaria automatizada con Supabase Cron (pg_cron + pg_net + Supabase Vault leyendo agendatenis_supabase_url y agendatenis_cron_secret) a las 08:00 AM hora America/Guayaquil (13:00 UTC), funcionando incluso con la app cerrada.
+    - Supabase Edge Function enviar-recordatorios (supabase/functions/enviar-recordatorios/index.ts y handler.ts) en TypeScript/Deno calcula los ciclos y procesa los envios mediante Resend exclusivamente en backend (la app Android nunca llama a Resend ni almacena RESEND_API_KEY).
+    - Seguridad de Edge Function: solo acepta POST (405 para otros metodos), exige autenticacion en tiempo constante mediante x-cron-secret o Authorization Bearer contra CRON_SECRET / SUPABASE_SERVICE_ROLE_KEY (401 si falta o usa anon_key) y rechaza con 400 cualquier destinatario o contenido enviado desde el cliente (lee correos solo desde PostgreSQL).
+    - Sanitizacion y contenido: escapeHtml en todo dato dinamico del HTML, limpieza de cabeceras, validacion de correo y plantilla con jugador, concepto (Cuota mensual de entrenamiento de tenis), monto individual, fecha de vencimiento y motivo.
+    - Dos disparadores por ciclo: cuando se aproxima la fecha de pago (1-7 dias segun configuraciones del coach, default 3 -> PROXIMO) y cuando llega el mismo dia de vencimiento (HOY).
+    - Idempotencia, concurrencia y reintentos controlados: migracion supabase/migrations/20261207_secure_reminders_and_cron.sql endurece registrar_intento_envio (nunca sobrescribe ENVIADO, bloquea concurrencia de 5 min, limita a 5 reintentos), corrige NOW() en TIMESTAMPTZ, fija search_path y restringe EXECUTE de las 4 RPCs de correo exclusivamente a service_role.
+    - Aislamiento y rate limit: cada jugador se procesa de forma independiente con manejo de Resend HTTP 429 (reintento controlado) y pausa de 600 ms entre envios; un fallo en un jugador marca FALLIDO sin detener a los demas.
   jugadores_y_horarios:
     - Formularios completos (FormJugadorScreen, AdminFormCoachScreen con contrasena inicial en creacion e info de seguridad en edicion, FormPagoScreen, FormHorarioScreen) con validacion de obligatorios, correo, telefono (>=7 digitos), fecha, montos (>0), prevencion de doble toque (isGuardando) y visualizacion de errores en todas las pantallas.
     - Un jugador tiene correo, cuota individual, coach asignado y asignaciones a horarios.
@@ -153,8 +154,11 @@ comportamiento_existente:
   configuracion: Tema reactivo y global persistente con DataStore Preferences, recordarSesion y anticipacion de recordatorios limitada a 1 a 7 dias con valor inicial de 3, sincronizada con Supabase en configuraciones.
 
 verificacion:
-  compilacion: ':app:assembleDebug completado exitosamente.'
-  pruebas_unitarias: ':app:testDebugUnitTest completado exitosamente con 37 pruebas (12 BusinessRulesTest + 11 SupabaseDataSourceTest con MockWebServer HTTP/401/RLS/rollback/red + 6 FormViewModelsTest + 5 ViewModelArchitectureTest con reactividad de CoachHomeViewModel + 2 ThemeRepositoryTest + 1 ExampleUnitTest), 37 aprobadas, 0 omitidas, 0 fallidas.'
+  compilacion: ':app:assembleDebug verificado en Etapa 4 Parte 1 (sin cambios de codigo Android en Parte 2).'
+  pruebas_unitarias_android: ':app:testDebugUnitTest completado en Parte 1 con 37 pruebas aprobadas.'
+  pruebas_edge_function: 'node --test supabase/functions/enviar-recordatorios/handler.test.ts completado exitosamente con 6 pruebas aprobadas (autorizacion 401, rechazo de metodos/destinatarios cliente 405/400, HTML escapado y datos completos, idempotencia sin duplicado, aislamiento de fallos y reintento HTTP 429, utilidades de seguridad), 0 fallidas.'
+  envio_real_resend: 'No probado en vivo en este entorno por ausencia de credenciales reales (RESEND_API_KEY, CRON_SECRET, proyecto Supabase vinculado y CLI supabase).'
+  auditoria_secretos: 'Revision completa de working tree e historial Git sin secretos reales expuestos (solo marcadores de ejemplo en .env.example y README).'
   cobertura_arquitectura:
     - Flujo UI (Compose) -> ViewModel -> Repository -> DataSource verificado y conectado, con observacion reactiva completa en CoachHomeViewModel, DetalleJugadorViewModel, JugadoresViewModel y AdminHomeViewModel.
     - Single Source of Truth (SSOT) garantizado mediante StateFlow (con rollback de sesion/asignaciones ante fallos de red), DataStoreSessionStorage y DataStoreThemeRepository.
@@ -163,6 +167,9 @@ verificacion:
 
 pendientes_externos:
   - Configurar SUPABASE_URL y SUPABASE_ANON_KEY reales en local.properties (actualmente solo contiene sdk.dir).
-  - Ejecutar la migracion supabase/migrations/20261206_complete_schema_and_rls.sql en el proyecto real de Supabase y verificar usuarios semilla en auth.users / public.usuarios.
-  - Probar la app compilada en emulador o dispositivo fisico conectado contra el proyecto real de Supabase (no habia dispositivo conectado ni credenciales reales en este entorno).
-  - Etapas siguientes (Parte 2 y Parte 3): integracion de envios de correo de pago y notificaciones de sesiones desde la app.
+  - Ejecutar en orden las migraciones (20261122_initial_schema.sql, 20261206_complete_schema_and_rls.sql y 20261207_secure_reminders_and_cron.sql) en el proyecto real de Supabase y verificar usuarios semilla en auth.users / public.usuarios.
+  - Verificar dominio propio en Resend (si se enviara a correos reales distintos del dueno de la cuenta Resend) y configurar secretos RESEND_API_KEY, RESEND_FROM_EMAIL y CRON_SECRET con supabase secrets set.
+  - Desplegar la Edge Function enviar-recordatorios y registrar agendatenis_supabase_url y agendatenis_cron_secret en Supabase Vault para habilitar el cron diario.
+  - Probar el envio real hacia un jugador de prueba con correo controlado, verificar un segundo disparo sin duplicados y revisar logs/tabla recordatorios_envios.
+  - Probar la app compilada en emulador o dispositivo fisico conectado contra el proyecto real de Supabase.
+  - Etapa 4 (Parte 3): notificaciones de sesiones con la aplicacion cerrada.

@@ -4,21 +4,24 @@ Esta carpeta contiene la solución completa de base de datos, funciones en la nu
 
 ## Arquitectura
 
-- **Base de Datos (Supabase PostgreSQL):** 
+- **Base de Datos (Supabase PostgreSQL):**
   - Gestión de jugadores con valor mensual individual y correo electrónico.
   - Registro histórico de pagos.
-  - Tabla de auditoría e idempotencia `recordatorios_envios` para prevención de correos duplicados.
-- **Supabase Cron (`pg_cron`):**
-  - Ejecución programada diaria a las `08:00 AM America/Guayaquil` (13:00 UTC).
-  - Funciona de forma completamente autónoma, incluso cuando la aplicación móvil está cerrada o en segundo plano.
+  - Tabla de auditoría e idempotencia `recordatorios_envios` con RLS habilitado (lectura según rol, escritura exclusiva de `service_role`) para prevención de correos duplicados.
+- **Supabase Cron (`pg_cron` + `pg_net` + Supabase Vault):**
+  - Ejecución programada diaria a las `08:00 AM America/Guayaquil` (`13:00 UTC`).
+  - Funciona de forma completamente autónoma, incluso cuando la aplicación móvil está cerrada.
 - **Supabase Edge Function (`enviar-recordatorios`):**
   - Función Deno (TypeScript) que procesa los cálculos de vencimiento según la zona horaria `America/Guayaquil`.
-  - Verifica las dos condiciones de recordatorio:
-    1. **Aproximación de fecha:** `dias_restantes <= dias_anticipacion` (default 3 días antes).
-    2. **Mismo día:** `dias_restantes == 0` (fecha de pago alcanzada).
+  - Verifica autenticación mediante `x-cron-secret` / `Authorization: Bearer` contra `CRON_SECRET` o `SUPABASE_SERVICE_ROLE_KEY` (rechaza peticiones sin autorización o con `anon_key` con `401`).
+  - Rechaza destinatarios o HTML enviados desde el cliente (`400 Bad Request`): siempre consulta los correos directamente desde PostgreSQL.
+  - Escapa todo contenido dinámico en el HTML para evitar inyección.
+  - Verifica las dos condiciones de recordatorio configuradas:
+    1. **Aproximación de fecha (`PROXIMO`):** `dias_restantes > 0 AND dias_restantes <= dias_anticipacion` (1–7 días, default 3).
+    2. **Mismo día (`HOY`):** `dias_restantes = 0` (fecha de pago alcanzada).
 - **Servicio de Envío (Resend):**
-  - Envío transaccional confiable con verificación de aceptación (`HTTP 200/201` + `id`).
-  - No se marca ningún correo como `ENVIADO` si Resend no confirma la recepción.
+  - Envío transaccional con manejo de rate limit (`HTTP 429`) y verificación estricta (`HTTP 200/201` + `id`).
+  - Un fallo con un jugador se registra como `FALLIDO` (hasta 5 reintentos controlados) sin interrumpir el envío a los demás jugadores.
 
 ---
 
@@ -26,14 +29,17 @@ Esta carpeta contiene la solución completa de base de datos, funciones en la nu
 
 ```
 supabase/
-├── .env.example                               # Plantilla de variables de entorno (sin credenciales expuestas)
-├── README.md                                  # Guía de configuración y despliegue
+├── .env.example                                     # Plantilla de variables de entorno (sin secretos reales)
+├── README.md                                        # Guía de configuración, despliegue y verificación
 ├── migrations/
-│   └── 20261122_initial_schema.sql            # Script SQL: DDL, funciones de fecha, cron y tabla de envíos
+│   ├── 20261122_initial_schema.sql                  # Tablas base, cálculos y recordatorios_envios
+│   ├── 20261206_complete_schema_and_rls.sql         # Esquema completo, trigger Auth y RLS en todas las tablas
+│   └── 20261207_secure_reminders_and_cron.sql       # Endurecimiento de RPCs, permisos service_role y pg_cron con Vault
 └── functions/
     └── enviar-recordatorios/
-        ├── deno.json                          # Configuración del compilador Deno
-        └── index.ts                           # Código TypeScript de la Edge Function
+        ├── deno.json                                # Configuración del compilador Deno
+        ├── handler.ts                               # Lógica segura y testeable de validación, HTML y envío
+        └── index.ts                                 # Entrypoint Deno/Supabase
 ```
 
 ---
@@ -41,73 +47,90 @@ supabase/
 ## Pasos para Despliegue y Configuración
 
 ### 1. Requisitos Previos
-1. Cuenta en [Supabase](https://supabase.com).
-2. Cuenta en [Resend](https://resend.com) con una API Key (`re_...`) generada.
-3. Supabase CLI instalado en tu entorno local:
+1. Proyecto creado en [Supabase](https://supabase.com).
+2. Cuenta en [Resend](https://resend.com) con una API Key (`re_...`).
+   - **Importante sobre el remitente:** Con `AgendaTenis <onboarding@resend.dev>`, Resend solo permite enviar correos al email dueño de tu cuenta de Resend. Para enviar recordatorios a los correos reales de cualquier jugador, verifica un dominio propio en Resend (Registros DNS SPF/DKIM) y configura `RESEND_FROM_EMAIL` con ese dominio (ej. `AgendaTenis <recordatorios@tudominio.com>`).
+3. Supabase CLI instalado:
    ```bash
    npm install -g supabase
    ```
 
-### 2. Inicializar y Vincular el Proyecto Supabase
+### 2. Vincular el Proyecto y Aplicar Migraciones
 ```bash
 cd D:/ULEAM/2026-2-6to/AppMoviles/AgendaTenis
 supabase login
-supabase link --project-ref tu-project-ref
-```
-
-### 3. Aplicar las Migraciones en la Base de Datos
-Ejecuta la migración para crear las tablas, índices, funciones de cálculo y programar el cron diario:
-```bash
+supabase link --project-ref TU_PROJECT_REF
 supabase db push
 ```
-*O copia y ejecuta el contenido de `supabase/migrations/20261122_initial_schema.sql` en el SQL Editor de tu panel de Supabase.*
+*(Alternativamente, ejecuta en orden los scripts de `supabase/migrations/` en el SQL Editor de Supabase: `20261122_initial_schema.sql`, `20261206_complete_schema_and_rls.sql` y `20261207_secure_reminders_and_cron.sql`.)*
 
-### 4. Configurar Secretos en Supabase Edge Functions
-Nunca agregues claves privadas a los archivos del repositorio ni a la app Android. Configúralas con el CLI:
+### 3. Configurar Secretos de la Edge Function
+Genera un secreto aleatorio largo para `CRON_SECRET` y configura los secretos en Supabase (nunca los subas a Git ni a la app Android):
 ```bash
 supabase secrets set RESEND_API_KEY=re_tu_clave_secreta_de_resend
 supabase secrets set RESEND_FROM_EMAIL="AgendaTenis <onboarding@resend.dev>"
+supabase secrets set CRON_SECRET="tu_secreto_cron_largo_y_aleatorio"
 ```
+*(Nota: `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` se inyectan automáticamente en Supabase Edge Functions.)*
 
-### 5. Desplegar la Edge Function
+### 4. Desplegar la Edge Function
 ```bash
 supabase functions deploy enviar-recordatorios --no-verify-jwt
+```
+*Nota: `--no-verify-jwt` permite que `pg_cron` envíe el encabezado `x-cron-secret` sin requerir un JWT de usuario; la propia función valida estrictamente `CRON_SECRET` o `SUPABASE_SERVICE_ROLE_KEY` en cada petición y devuelve `401` ante cualquier llamada no autorizada.*
+
+### 5. Configurar Supabase Vault para `pg_cron`
+En el **SQL Editor** de Supabase, guarda la URL de tu proyecto y el **mismo** `CRON_SECRET` en Vault para que el cron diario pueda autenticar la llamada:
+```sql
+SELECT vault.create_secret('https://TU_PROJECT_REF.supabase.co', 'agendatenis_supabase_url');
+SELECT vault.create_secret('tu_secreto_cron_largo_y_aleatorio', 'agendatenis_cron_secret');
+```
+Verifica que el job esté programado:
+```sql
+SELECT jobid, jobname, schedule, active FROM cron.job;
 ```
 
 ---
 
 ## Verificación y Pruebas Manuales
 
-### Probar la Edge Function vía cURL / HTTP
-Puedes invocar la Edge Function para verificar la lógica de cálculo y envío:
+### 1. Probar invocación autorizada (debe retornar 200)
 ```bash
-curl -i --location --request POST 'https://tu-project-ref.supabase.co/functions/v1/enviar-recordatorios' \
-  --header 'Authorization: Bearer tu-supabase-anon-key' \
+curl -i --location --request POST 'https://TU_PROJECT_REF.supabase.co/functions/v1/enviar-recordatorios' \
+  --header 'x-cron-secret: tu_secreto_cron_largo_y_aleatorio' \
   --header 'Content-Type: application/json' \
-  --data '{"test": true}'
+  --data '{"origen": "prueba_manual"}'
 ```
 
-Respuesta esperada:
-```json
-{
-  "status": "ok",
-  "evaluados": 2,
-  "enviados": 2,
-  "fallidos": 0,
-  "zona_horaria": "America/Guayaquil",
-  "detalles": [
-    {
-      "jugador": "Angel Veliz",
-      "correo": "angel.veliz@ejemplo.com",
-      "tipo": "PROXIMO",
-      "estado": "ENVIADO",
-      "proveedor_id": "49a3999c-0ce1-4ea6-ab68-af69c11dfb6a"
-    }
-  ]
-}
-```
+### 2. Verificar seguridad (deben ser rechazadas)
+- **Sin autorización (`401`):**
+  ```bash
+  curl -i --request POST 'https://TU_PROJECT_REF.supabase.co/functions/v1/enviar-recordatorios' \
+    --header 'Content-Type: application/json' --data '{}'
+  ```
+- **Intentando inyectar destinatario desde el cliente (`400`):**
+  ```bash
+  curl -i --request POST 'https://TU_PROJECT_REF.supabase.co/functions/v1/enviar-recordatorios' \
+    --header 'x-cron-secret: tu_secreto_cron_largo_y_aleatorio' \
+    --header 'Content-Type: application/json' \
+    --data '{"to": "otro@ejemplo.com"}'
+  ```
 
-### Prevención de Duplicados (Idempotencia)
-Si se ejecuta nuevamente la función en el mismo día para el mismo ciclo:
-- La consulta SQL y la restricción `UNIQUE (jugador_id, ciclo_fecha_pago, tipo_recordatorio)` detectan que ya existe un registro con `estado = 'ENVIADO'`.
-- La función omite el envío a Resend, protegiendo al jugador de recibir mensajes repetidos y ahorrando cuota de envío.
+### 3. Ver logs y tabla de envíos
+- Logs en vivo de la Edge Function:
+  ```bash
+  supabase functions logs enviar-recordatorios --tail
+  ```
+- Auditoría de envíos en SQL Editor:
+  ```sql
+  SELECT jugador_id, tipo_recordatorio, ciclo_fecha_pago, correo_destinatario, valor_mensual, estado, proveedor_id, intentos, error_mensaje, enviado_en
+  FROM public.recordatorios_envios
+  ORDER BY creado_en DESC;
+  ```
+- Ejecuciones del cron:
+  ```sql
+  SELECT jobid, status, return_message, start_time, end_time
+  FROM cron.job_run_details
+  ORDER BY start_time DESC
+  LIMIT 20;
+  ```
