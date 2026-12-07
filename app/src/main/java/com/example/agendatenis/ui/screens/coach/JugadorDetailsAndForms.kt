@@ -130,6 +130,21 @@ fun DetalleJugadorScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp)
         ) {
+            if (uiState.mensajeResultado != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = uiState.mensajeResultado,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
             // Tarjeta de Perfil
             item {
                 Card(
@@ -429,14 +444,15 @@ fun FormJugadorScreen(
     onTelefonoChange: (String) -> Unit,
     onCorreoChange: (String) -> Unit,
     onFechaInicioChange: (LocalDate) -> Unit,
+    onFechaInicioTextoChange: (String) -> Unit = { texto ->
+        runCatching { LocalDate.parse(texto.trim()) }.getOrNull()?.let(onFechaInicioChange)
+    },
     onValorMensualChange: (String) -> Unit,
     onCoachIdChange: (String) -> Unit,
     onToggleHorario: (String) -> Unit,
     onGuardarClick: () -> Unit,
     onBack: () -> Unit
 ) {
-    var fechaInicioStr by remember(uiState.fechaInicio) { mutableStateOf(uiState.fechaInicio.toString()) }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -505,14 +521,8 @@ fun FormJugadorScreen(
 
             // Fecha de Inicio
             OutlinedTextField(
-                value = fechaInicioStr,
-                onValueChange = {
-                    fechaInicioStr = it
-                    try {
-                        val parsed = LocalDate.parse(it.trim())
-                        onFechaInicioChange(parsed)
-                    } catch (_: Exception) {}
-                },
+                value = uiState.fechaInicioTexto,
+                onValueChange = onFechaInicioTextoChange,
                 label = { Text("Fecha de Inicio (AAAA-MM-DD) *") },
                 placeholder = { Text("2026-03-01") },
                 singleLine = true,
@@ -538,19 +548,27 @@ fun FormJugadorScreen(
                     text = "Coach Asignado *",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                 )
-                uiState.coaches.forEach { c ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onCoachIdChange(c.id) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = uiState.coachId == c.id,
-                            onClick = { onCoachIdChange(c.id) }
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = c.nombre, style = MaterialTheme.typography.bodyMedium)
+                if (uiState.coaches.isEmpty()) {
+                    Text(
+                        text = "No hay coaches registrados disponibles para asignar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    uiState.coaches.forEach { c ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCoachIdChange(c.id) },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = uiState.coachId == c.id,
+                                onClick = { onCoachIdChange(c.id) }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = c.nombre, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
                 HorizontalDivider()
@@ -603,13 +621,7 @@ fun FormJugadorScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Button(
-                onClick = {
-                    try {
-                        val parsed = LocalDate.parse(fechaInicioStr.trim())
-                        onFechaInicioChange(parsed)
-                    } catch (_: Exception) {}
-                    onGuardarClick()
-                },
+                onClick = onGuardarClick,
                 enabled = !uiState.isGuardando,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -631,13 +643,15 @@ fun FormJugadorScreen(
 fun FormPagoScreen(
     uiState: FormPagoUiState,
     onFechaChange: (LocalDate) -> Unit,
+    onFechaTextoChange: (String) -> Unit = { texto ->
+        runCatching { LocalDate.parse(texto.trim()) }.getOrNull()?.let(onFechaChange)
+    },
     onMontoChange: (String) -> Unit,
     onObservacionChange: (String) -> Unit,
     onGuardarClick: () -> Unit,
     onBack: () -> Unit
 ) {
     val jugador = uiState.jugador
-    var fechaStr by remember(uiState.fecha) { mutableStateOf(uiState.fecha.toString()) }
 
     Scaffold(
         topBar = {
@@ -699,20 +713,17 @@ fun FormPagoScreen(
                 onValueChange = onMontoChange,
                 label = { Text("Monto a registrar ($) *") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             )
 
             OutlinedTextField(
-                value = fechaStr,
-                onValueChange = {
-                    fechaStr = it
-                    try {
-                        val parsed = LocalDate.parse(it.trim())
-                        onFechaChange(parsed)
-                    } catch (_: Exception) {}
-                },
+                value = uiState.fechaTexto,
+                onValueChange = onFechaTextoChange,
                 label = { Text("Fecha de Pago (AAAA-MM-DD) *") },
+                placeholder = { Text("2026-03-01") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             )
@@ -729,13 +740,7 @@ fun FormPagoScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Button(
-                onClick = {
-                    try {
-                        val parsed = LocalDate.parse(fechaStr.trim())
-                        onFechaChange(parsed)
-                    } catch (_: Exception) {}
-                    onGuardarClick()
-                },
+                onClick = onGuardarClick,
                 enabled = !uiState.isGuardando,
                 modifier = Modifier
                     .fillMaxWidth()

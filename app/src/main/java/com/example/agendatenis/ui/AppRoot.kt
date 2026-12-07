@@ -7,8 +7,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import com.example.agendatenis.data.repository.ThemeRepository
-import com.example.agendatenis.ui.viewmodel.ThemeViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -18,6 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.agendatenis.data.repository.IAgendaTenisRepository
+import com.example.agendatenis.data.repository.ThemeRepository
 import com.example.agendatenis.di.DefaultAppContainer
 import com.example.agendatenis.di.ViewModelFactory
 import com.example.agendatenis.model.Rol
@@ -30,16 +29,20 @@ import com.example.agendatenis.ui.screens.auth.RegistroScreen
 import com.example.agendatenis.ui.screens.auth.SplashScreen
 import com.example.agendatenis.ui.screens.coach.*
 import com.example.agendatenis.ui.theme.AgendaTenisTheme
+import com.example.agendatenis.ui.viewmodel.ThemeViewModel
 import com.example.agendatenis.ui.viewmodel.admin.*
 import com.example.agendatenis.ui.viewmodel.auth.AuthViewModel
 import com.example.agendatenis.ui.viewmodel.coach.*
 
 @Composable
 fun AppRoot(
-    repository: IAgendaTenisRepository = DefaultAppContainer.getInstance().repository,
+    repository: IAgendaTenisRepository = DefaultAppContainer.getInstance(
+        LocalContext.current.applicationContext
+    ).repository,
     navController: NavHostController = rememberNavController(),
-    themeRepository: ThemeRepository = DefaultAppContainer.getInstance()
-        .getThemeRepository(LocalContext.current.applicationContext)
+    themeRepository: ThemeRepository = DefaultAppContainer.getInstance(
+        LocalContext.current.applicationContext
+    ).getThemeRepository(LocalContext.current.applicationContext)
 ) {
     val viewModelFactory = remember(repository, themeRepository) {
         ViewModelFactory(repository, themeRepository)
@@ -81,7 +84,8 @@ fun AppRoot(
                     onSetJugadorParaReasignar = gestionViewModel::setJugadorParaReasignar,
                     onReasignarCoach = gestionViewModel::reasignarCoach,
                     onSetHorarioParaEliminar = gestionViewModel::setHorarioParaEliminar,
-                    onConfirmarEliminarHorario = gestionViewModel::eliminarHorarioConfirmado
+                    onConfirmarEliminarHorario = gestionViewModel::eliminarHorarioConfirmado,
+                    onLimpiarError = gestionViewModel::limpiarError
                 )
             }
 
@@ -89,18 +93,25 @@ fun AppRoot(
                 navController = navController,
                 startDestination = Routes.SPLASH
             ) {
-                // 1. Splash
+                // 1. Splash + restauración de sesión recordada
                 composable(Routes.SPLASH) {
+                    val authViewModel: AuthViewModel = viewModel(factory = viewModelFactory)
+                    var navigated by remember { mutableStateOf(false) }
+
                     SplashScreen(
                         onTimeout = {
-                            val user = repository.usuarioActual.value
-                            val destination = if (user != null) {
-                                if (user.rol == Rol.ADMIN) Routes.adminMain() else Routes.coachMain()
-                            } else {
-                                Routes.LOGIN
-                            }
-                            navController.navigate(destination) {
-                                popUpTo(Routes.SPLASH) { inclusive = true }
+                            authViewModel.restaurarSesion { user ->
+                                if (!navigated) {
+                                    navigated = true
+                                    val destination = if (user != null) {
+                                        if (user.rol == Rol.ADMIN) Routes.adminMain() else Routes.coachMain()
+                                    } else {
+                                        Routes.LOGIN
+                                    }
+                                    navController.navigate(destination) {
+                                        popUpTo(Routes.SPLASH) { inclusive = true }
+                                    }
+                                }
                             }
                         }
                     )
@@ -130,22 +141,6 @@ fun AppRoot(
                         onNavigateToRegistro = {
                             authViewModel.resetForms()
                             navController.navigate(Routes.REGISTRO)
-                        },
-                        onQuickLoginCoach = {
-                            authViewModel.quickLoginCoach { user ->
-                                val destination = if (user.rol == Rol.ADMIN) Routes.adminMain() else Routes.coachMain()
-                                navController.navigate(destination) {
-                                    popUpTo(Routes.LOGIN) { inclusive = true }
-                                }
-                            }
-                        },
-                        onQuickLoginAdmin = {
-                            authViewModel.quickLoginAdmin { user ->
-                                val destination = if (user.rol == Rol.ADMIN) Routes.adminMain() else Routes.coachMain()
-                                navController.navigate(destination) {
-                                    popUpTo(Routes.LOGIN) { inclusive = true }
-                                }
-                            }
                         }
                     )
                 }
@@ -277,7 +272,8 @@ fun AppRoot(
                                         },
                                         onNavigateToCrearJugador = {
                                             navController.navigate(Routes.formJugador())
-                                        }
+                                        },
+                                        onLimpiarError = jugadoresViewModel::limpiarError
                                     )
                                 }
 
@@ -305,7 +301,8 @@ fun AppRoot(
                                         },
                                         onNavigateToGestionCoaches = {
                                             navController.navigate(Routes.GESTION_COACHES_PRINCIPAL)
-                                        }
+                                        },
+                                        onLimpiarError = agendaViewModel::limpiarError
                                     )
                                 }
 
@@ -329,7 +326,8 @@ fun AppRoot(
                                                     popUpTo(0) { inclusive = true }
                                                 }
                                             }
-                                        }
+                                        },
+                                        onLimpiarError = configCoachViewModel::limpiarError
                                     )
                                 }
                             }
@@ -399,7 +397,8 @@ fun AppRoot(
                                         },
                                         onNavigateToEditarCoach = { cId ->
                                             navController.navigate(Routes.adminFormCoach(cId))
-                                        }
+                                        },
+                                        onLimpiarError = adminCoachesViewModel::limpiarError
                                     )
                                 }
 
@@ -418,7 +417,8 @@ fun AppRoot(
                                         },
                                         onNavigateToCrearJugador = {
                                             navController.navigate(Routes.formJugador())
-                                        }
+                                        },
+                                        onLimpiarError = adminJugadoresViewModel::limpiarError
                                     )
                                 }
 
@@ -454,7 +454,8 @@ fun AppRoot(
                                                     popUpTo(0) { inclusive = true }
                                                 }
                                             }
-                                        }
+                                        },
+                                        onLimpiarError = adminConfigViewModel::limpiarError
                                     )
                                 }
                             }
@@ -526,6 +527,7 @@ fun AppRoot(
                         onTelefonoChange = formJugadorViewModel::onTelefonoChange,
                         onCorreoChange = formJugadorViewModel::onCorreoChange,
                         onFechaInicioChange = formJugadorViewModel::onFechaInicioChange,
+                        onFechaInicioTextoChange = formJugadorViewModel::onFechaInicioTextoChange,
                         onValorMensualChange = formJugadorViewModel::onValorMensualChange,
                         onCoachIdChange = formJugadorViewModel::onCoachIdChange,
                         onToggleHorario = formJugadorViewModel::toggleHorario,
@@ -561,6 +563,7 @@ fun AppRoot(
                     FormPagoScreen(
                         uiState = formPagoUiState,
                         onFechaChange = formPagoViewModel::onFechaChange,
+                        onFechaTextoChange = formPagoViewModel::onFechaTextoChange,
                         onMontoChange = formPagoViewModel::onMontoChange,
                         onObservacionChange = formPagoViewModel::onObservacionChange,
                         onGuardarClick = {
@@ -606,6 +609,8 @@ fun AppRoot(
                         onDiaSemanaChange = formHorarioViewModel::onDiaSemanaChange,
                         onHoraInicioChange = formHorarioViewModel::onHoraInicioChange,
                         onHoraFinChange = formHorarioViewModel::onHoraFinChange,
+                        onHoraInicioTextoChange = formHorarioViewModel::onHoraInicioTextoChange,
+                        onHoraFinTextoChange = formHorarioViewModel::onHoraFinTextoChange,
                         onGuardarClick = {
                             formHorarioViewModel.guardar {
                                 navController.popBackStack()
@@ -655,7 +660,8 @@ fun AppRoot(
                                 navController.popBackStack()
                             }
                         },
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        onTogglePasswordVisibility = formCoachViewModel::onTogglePasswordVisible
                     )
                 }
             }

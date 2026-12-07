@@ -12,6 +12,7 @@ data class AdminCatalogosUiState(
     val ciudades: List<Ciudad> = emptyList(),
     val canchas: List<Cancha> = emptyList(),
     val errorMessage: String? = null,
+    val isGuardando: Boolean = false,
     val isLoading: Boolean = false
 )
 
@@ -20,16 +21,19 @@ class AdminCatalogosViewModel(
 ) : ViewModel() {
 
     private val _errorMessage = MutableStateFlow<String?>(null)
+    private val _isGuardando = MutableStateFlow(false)
 
     val uiState: StateFlow<AdminCatalogosUiState> = combine(
         repository.ciudades,
         repository.canchas,
-        _errorMessage
-    ) { ciudades, canchas, error ->
+        _errorMessage,
+        _isGuardando
+    ) { ciudades, canchas, error, guardando ->
         AdminCatalogosUiState(
             ciudades = ciudades,
             canchas = canchas,
             errorMessage = error,
+            isGuardando = guardando,
             isLoading = false
         )
     }.stateIn(
@@ -39,9 +43,13 @@ class AdminCatalogosViewModel(
     )
 
     fun guardarCiudad(id: String?, nombre: String, onResult: (Boolean, String?) -> Unit) {
+        if (_isGuardando.value) return
         viewModelScope.launch {
+            _isGuardando.value = true
             val result = repository.guardarCiudad(id, nombre)
+            _isGuardando.value = false
             result.onSuccess {
+                _errorMessage.value = null
                 onResult(true, null)
             }.onFailure { error ->
                 _errorMessage.value = error.message
@@ -51,9 +59,13 @@ class AdminCatalogosViewModel(
     }
 
     fun eliminarCiudad(id: String, onResult: (Boolean, String?) -> Unit) {
+        if (_isGuardando.value) return
         viewModelScope.launch {
+            _isGuardando.value = true
             val result = repository.eliminarCiudad(id)
+            _isGuardando.value = false
             result.onSuccess {
+                _errorMessage.value = null
                 onResult(true, null)
             }.onFailure { error ->
                 _errorMessage.value = error.message
@@ -63,9 +75,13 @@ class AdminCatalogosViewModel(
     }
 
     fun guardarCancha(id: String?, nombre: String, referencia: String?, ciudadId: String, onResult: (Boolean, String?) -> Unit) {
+        if (_isGuardando.value) return
         viewModelScope.launch {
+            _isGuardando.value = true
             val result = repository.guardarCancha(id, nombre, referencia, ciudadId)
+            _isGuardando.value = false
             result.onSuccess {
+                _errorMessage.value = null
                 onResult(true, null)
             }.onFailure { error ->
                 _errorMessage.value = error.message
@@ -75,9 +91,13 @@ class AdminCatalogosViewModel(
     }
 
     fun eliminarCancha(id: String, onResult: (Boolean, String?) -> Unit) {
+        if (_isGuardando.value) return
         viewModelScope.launch {
+            _isGuardando.value = true
             val result = repository.eliminarCancha(id)
+            _isGuardando.value = false
             result.onSuccess {
+                _errorMessage.value = null
                 onResult(true, null)
             }.onFailure { error ->
                 _errorMessage.value = error.message

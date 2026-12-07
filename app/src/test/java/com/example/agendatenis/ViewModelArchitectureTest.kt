@@ -1,10 +1,15 @@
 package com.example.agendatenis
 
+import com.example.agendatenis.data.datasource.InMemoryAgendaTenisDataSource
 import com.example.agendatenis.data.repository.IAgendaTenisRepository
 import com.example.agendatenis.di.DefaultAppContainer
 import com.example.agendatenis.di.ViewModelFactory
+import com.example.agendatenis.model.DiaSemana
 import com.example.agendatenis.model.Rol
+import com.example.agendatenis.model.TemaApp
 import com.example.agendatenis.model.Usuario
+import java.time.LocalDate
+import java.time.LocalTime
 import com.example.agendatenis.ui.viewmodel.admin.AdminCoachesViewModel
 import com.example.agendatenis.ui.viewmodel.admin.AdminHomeViewModel
 import com.example.agendatenis.ui.viewmodel.auth.AuthViewModel
@@ -14,6 +19,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
@@ -33,7 +39,8 @@ class ViewModelArchitectureTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        repository = DefaultAppContainer.getInstance().repository
+        val container = DefaultAppContainer(customDataSource = InMemoryAgendaTenisDataSource())
+        repository = container.repository
         factory = ViewModelFactory(repository)
     }
 
@@ -61,10 +68,10 @@ class ViewModelArchitectureTest {
     fun testAuthViewModelLoginFlow(): Unit = runBlocking {
         val authVm = factory.create(AuthViewModel::class.java)
         authVm.onCorreoChange("jorge@agendatenis.com")
-        authVm.onContrasenaChange("coach123")
+        authVm.onContrasenaChange("test_coach_pass")
 
         assertEquals("jorge@agendatenis.com", authVm.loginUiState.value.correo)
-        assertEquals("coach123", authVm.loginUiState.value.contrasena)
+        assertEquals("test_coach_pass", authVm.loginUiState.value.contrasena)
 
         val completer = CompletableDeferred<Usuario>()
         authVm.iniciarSesion(
@@ -108,5 +115,58 @@ class ViewModelArchitectureTest {
             completer.complete(Unit)
         }
         withTimeout(3000) { completer.await() }
+    }
+
+    @Test
+    fun testCoachHomeViewModelReaccionaAHorariosAsignacionesYConfig(): Unit = runBlocking {
+        repository.iniciarSesion("jorge@agendatenis.com", "test_coach_pass").getOrThrow()
+
+        val vm = factory.create(CoachHomeViewModel::class.java)
+        val collectJob = launch {
+            vm.uiState.collect()
+        }
+
+        val diaHoy = DiaSemana.fromIso(LocalDate.now().dayOfWeek.value)
+        val horarioHoy = repository.guardarHorario(
+            id = null,
+            coachId = "user_coach_1",
+            canchaId = "can_1",
+            diaSemana = diaHoy,
+            horaInicio = LocalTime.of(22, 0),
+            horaFin = LocalTime.of(23, 0)
+        ).getOrThrow()
+
+        repository.guardarJugador(
+            id = null,
+            nombre = "Reactivo Tenis",
+            telefono = "0998887766",
+            correo = "reactivo@ejemplo.com",
+            fechaInicio = LocalDate.now().plusDays(5),
+            valorMensual = 70.0,
+            coachId = "user_coach_1",
+            horariosIds = listOf(horarioHoy.id)
+        ).getOrThrow()
+
+        val stateTrasGuardar = withTimeout(3000) {
+            vm.uiState.first { state ->
+                !state.isLoading && state.clasesHoy.any { it.jugadorNombre == "Reactivo Tenis" }
+            }
+        }
+        assertTrue(stateTrasGuardar.clasesHoy.any { it.jugadorNombre == "Reactivo Tenis" })
+        assertTrue(stateTrasGuardar.recordatorios.none { it.jugadorNombre == "Reactivo Tenis" })
+
+        repository.actualizarConfig(
+            tema = TemaApp.CLARO,
+            recordarSesion = true,
+            diasAnticipacion = 6
+        ).getOrThrow()
+
+        val stateTrasConfig = withTimeout(3000) {
+            vm.uiState.first { state ->
+                state.recordatorios.any { it.jugadorNombre == "Reactivo Tenis" }
+            }
+        }
+        assertTrue(stateTrasConfig.recordatorios.any { it.jugadorNombre == "Reactivo Tenis" })
+        collectJob.cancel()
     }
 }

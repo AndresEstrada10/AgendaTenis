@@ -16,7 +16,8 @@ data class AdminJugadoresUiState(
     val coaches: List<Usuario> = emptyList(),
     val coachesMap: Map<String, Usuario> = emptyMap(),
     val jugadoresFiltrados: List<Jugador> = emptyList(),
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
 )
 
 class AdminJugadoresViewModel(
@@ -26,14 +27,25 @@ class AdminJugadoresViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _coachFiltroId = MutableStateFlow<String?>(null)
     private val _jugadorParaReasignar = MutableStateFlow<Jugador?>(null)
+    private val _errorMessage = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<AdminJugadoresUiState> = combine(
         repository.jugadores,
         repository.usuarios,
         _searchQuery,
         _coachFiltroId,
-        _jugadorParaReasignar
-    ) { jugadores, usuarios, search, coachFiltro, reasignarJugador ->
+        _jugadorParaReasignar,
+        _errorMessage
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val jugadores = values[0] as List<Jugador>
+        @Suppress("UNCHECKED_CAST")
+        val usuarios = values[1] as List<Usuario>
+        val search = values[2] as String
+        val coachFiltro = values[3] as String?
+        val reasignarJugador = values[4] as Jugador?
+        val error = values[5] as String?
+
         val coachesList = usuarios.filter { it.rol == Rol.COACH }
         val coachesMap = coachesList.associateBy { it.id }
 
@@ -56,7 +68,8 @@ class AdminJugadoresViewModel(
             coaches = coachesList,
             coachesMap = coachesMap,
             jugadoresFiltrados = filtrados,
-            isLoading = false
+            isLoading = false,
+            errorMessage = error
         )
     }.stateIn(
         scope = viewModelScope,
@@ -80,9 +93,17 @@ class AdminJugadoresViewModel(
         _jugadorParaReasignar.value = jugador
     }
 
+    fun limpiarError() {
+        _errorMessage.value = null
+    }
+
     fun reasignarCoach(jugadorId: String, nuevoCoachId: String) {
         viewModelScope.launch {
+            _errorMessage.value = null
             repository.reasignarCoachAJugador(jugadorId, nuevoCoachId)
+                .onFailure { err ->
+                    _errorMessage.value = err.message ?: "No se pudo reasignar el coach"
+                }
             _jugadorParaReasignar.value = null
         }
     }

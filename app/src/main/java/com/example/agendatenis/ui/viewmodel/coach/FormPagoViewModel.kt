@@ -15,6 +15,7 @@ data class FormPagoUiState(
     val jugador: Jugador? = null,
     val pagoId: String? = null,
     val fecha: LocalDate = LocalDate.now(),
+    val fechaTexto: String = LocalDate.now().toString(),
     val monto: String = "",
     val observacion: String = "",
     val errorMessage: String? = null,
@@ -36,6 +37,7 @@ class FormPagoViewModel(
             var fecha = LocalDate.now()
             var monto = jugador?.valorMensual?.toString() ?: "50.0"
             var observacion = ""
+            var errorInit: String? = if (jugador == null) "Jugador no encontrado" else null
 
             if (pagoId != null) {
                 val pagoExistente = repository.pagos.value.firstOrNull { it.id == pagoId }
@@ -43,6 +45,8 @@ class FormPagoViewModel(
                     fecha = pagoExistente.fecha
                     monto = pagoExistente.monto.toString()
                     observacion = pagoExistente.observacion ?: ""
+                } else {
+                    errorInit = "Registro de pago no encontrado"
                 }
             }
 
@@ -50,8 +54,10 @@ class FormPagoViewModel(
                 jugador = jugador,
                 pagoId = pagoId,
                 fecha = fecha,
+                fechaTexto = fecha.toString(),
                 monto = monto,
                 observacion = observacion,
+                errorMessage = errorInit,
                 esEdicion = pagoId != null
             )
             initialized = true
@@ -59,7 +65,20 @@ class FormPagoViewModel(
     }
 
     fun onFechaChange(fecha: LocalDate) {
-        _uiState.value = _uiState.value.copy(fecha = fecha)
+        _uiState.value = _uiState.value.copy(
+            fecha = fecha,
+            fechaTexto = fecha.toString(),
+            errorMessage = null
+        )
+    }
+
+    fun onFechaTextoChange(texto: String) {
+        val parsed = runCatching { LocalDate.parse(texto.trim()) }.getOrNull()
+        _uiState.value = _uiState.value.copy(
+            fechaTexto = texto,
+            fecha = parsed ?: _uiState.value.fecha,
+            errorMessage = null
+        )
     }
 
     fun onMontoChange(monto: String) {
@@ -72,37 +91,49 @@ class FormPagoViewModel(
 
     fun guardar(onSuccess: () -> Unit) {
         val state = _uiState.value
-        val montoDouble = state.monto.toDoubleOrNull()
-        if (montoDouble == null || montoDouble <= 0) {
+        if (state.isGuardando) return
+
+        val fechaParsed = runCatching { LocalDate.parse(state.fechaTexto.trim()) }.getOrNull()
+        if (fechaParsed == null) {
+            _uiState.value = state.copy(errorMessage = "La fecha debe tener formato AAAA-MM-DD")
+            return
+        }
+
+        val montoDouble = state.monto.trim().replace(',', '.').toDoubleOrNull()
+        if (montoDouble == null || !montoDouble.isFinite() || montoDouble <= 0) {
             _uiState.value = state.copy(errorMessage = "El monto debe ser un número válido mayor a 0")
             return
         }
 
-        val jugadorId = state.jugador?.id ?: return
+        val jugadorId = state.jugador?.id
+        if (jugadorId == null) {
+            _uiState.value = state.copy(errorMessage = "Jugador no encontrado")
+            return
+        }
 
         viewModelScope.launch {
             _uiState.value = state.copy(isGuardando = true, errorMessage = null)
             val result: Result<Pago> = if (state.pagoId != null) {
                 repository.actualizarPago(
                     pagoId = state.pagoId,
-                    fecha = state.fecha,
+                    fecha = fechaParsed,
                     monto = montoDouble,
                     observacion = state.observacion.ifBlank { null }
                 )
             } else {
                 repository.registrarPago(
                     jugadorId = jugadorId,
-                    fecha = state.fecha,
+                    fecha = fechaParsed,
                     monto = montoDouble,
                     observacion = state.observacion.ifBlank { null }
                 )
             }
 
-            _uiState.value = _uiState.value.copy(isGuardando = false)
             result.onSuccess {
                 onSuccess()
             }.onFailure { error ->
                 _uiState.value = _uiState.value.copy(
+                    isGuardando = false,
                     errorMessage = error.message ?: "Error al guardar el pago"
                 )
             }

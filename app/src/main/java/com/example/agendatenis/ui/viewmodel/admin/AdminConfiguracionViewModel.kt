@@ -12,7 +12,8 @@ data class AdminConfiguracionUiState(
     val config: ConfigUsuario = ConfigUsuario("admin"),
     val tema: TemaApp = TemaApp.CLARO,
     val recordarSesion: Boolean = true,
-    val mostrarConfirmarLogout: Boolean = false
+    val mostrarConfirmarLogout: Boolean = false,
+    val errorMessage: String? = null
 )
 
 class AdminConfiguracionViewModel(
@@ -20,6 +21,7 @@ class AdminConfiguracionViewModel(
 ) : ViewModel() {
 
     private val _mostrarConfirmarLogout = MutableStateFlow(false)
+    private val _errorMessage = MutableStateFlow<String?>(null)
     private var adminId: String = ""
 
     fun init(adminId: String) {
@@ -28,8 +30,9 @@ class AdminConfiguracionViewModel(
 
     val uiState: StateFlow<AdminConfiguracionUiState> = combine(
         repository.configs,
-        _mostrarConfirmarLogout
-    ) { configs, mostrarLogout ->
+        _mostrarConfirmarLogout,
+        _errorMessage
+    ) { configs, mostrarLogout, error ->
         val user = repository.usuarioActual.value
         val targetId = adminId.ifBlank { user?.id ?: "user_admin_1" }
         val config = configs[targetId] ?: ConfigUsuario(targetId)
@@ -38,7 +41,8 @@ class AdminConfiguracionViewModel(
             config = config,
             tema = config.tema,
             recordarSesion = config.recordarSesion,
-            mostrarConfirmarLogout = mostrarLogout
+            mostrarConfirmarLogout = mostrarLogout,
+            errorMessage = error
         )
     }.stateIn(
         scope = viewModelScope,
@@ -49,15 +53,27 @@ class AdminConfiguracionViewModel(
     fun cambiarTema(tema: TemaApp) {
         val current = uiState.value
         viewModelScope.launch {
+            _errorMessage.value = null
             repository.actualizarConfig(tema, current.recordarSesion, current.config.diasAnticipacion)
+                .onFailure { error ->
+                    _errorMessage.value = error.message ?: "No se pudo actualizar el tema"
+                }
         }
     }
 
     fun cambiarRecordarSesion(recordar: Boolean) {
         val current = uiState.value
         viewModelScope.launch {
+            _errorMessage.value = null
             repository.actualizarConfig(current.tema, recordar, current.config.diasAnticipacion)
+                .onFailure { error ->
+                    _errorMessage.value = error.message ?: "No se pudo actualizar la configuración"
+                }
         }
+    }
+
+    fun limpiarError() {
+        _errorMessage.value = null
     }
 
     fun setMostrarConfirmarLogout(visible: Boolean) {

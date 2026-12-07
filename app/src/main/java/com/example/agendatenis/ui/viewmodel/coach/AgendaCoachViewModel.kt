@@ -17,7 +17,8 @@ data class AgendaCoachUiState(
     val horariosAgrupados: Map<DiaSemana, List<Horario>> = emptyMap(),
     val jugadoresPorHorario: Map<String, List<Jugador>> = emptyMap(),
     val isCoachPrincipal: Boolean = false,
-    val usuarioActual: Usuario? = null
+    val usuarioActual: Usuario? = null,
+    val errorMessage: String? = null
 )
 
 class AgendaCoachViewModel(
@@ -27,6 +28,7 @@ class AgendaCoachViewModel(
     private val _coachSeleccionadoId = MutableStateFlow("")
     private val _diaFiltro = MutableStateFlow<DiaSemana?>(null)
     private val _horarioParaEliminar = MutableStateFlow<Horario?>(null)
+    private val _errorMessage = MutableStateFlow<String?>(null)
     private var initialized = false
 
     fun init(coachId: String) {
@@ -39,33 +41,56 @@ class AgendaCoachViewModel(
     private data class FilterState(
         val coachId: String,
         val dia: DiaSemana?,
-        val horarioEliminar: Horario?
+        val horarioEliminar: Horario?,
+        val errorMessage: String?
     )
 
-    private val filterState = combine(_coachSeleccionadoId, _diaFiltro, _horarioParaEliminar) { cId, dia, hEliminar ->
-        FilterState(cId, dia, hEliminar)
+    private data class AgendaDomainData(
+        val horarios: List<Horario>,
+        val canchas: List<Cancha>,
+        val ciudades: List<Ciudad>,
+        val usuarios: List<Usuario>,
+        val jugadores: List<Jugador>,
+        val asignaciones: List<Asignacion>
+    )
+
+    private val filterState = combine(
+        _coachSeleccionadoId,
+        _diaFiltro,
+        _horarioParaEliminar,
+        _errorMessage
+    ) { cId, dia, hEliminar, error ->
+        FilterState(cId, dia, hEliminar, error)
+    }
+
+    private val agendaDomainFlow = combine(
+        repository.horarios,
+        repository.canchas,
+        repository.ciudades,
+        repository.usuarios,
+        combine(repository.jugadores, repository.asignaciones) { j, a -> j to a }
+    ) { horarios, canchas, ciudades, usuarios, (jugadores, asignaciones) ->
+        AgendaDomainData(horarios, canchas, ciudades, usuarios, jugadores, asignaciones)
     }
 
     val uiState: StateFlow<AgendaCoachUiState> = combine(
         repository.usuarioActual,
-        repository.horarios,
-        repository.canchas,
-        repository.ciudades,
+        agendaDomainFlow,
         filterState
-    ) { user, horarios, canchas, ciudades, filters ->
+    ) { user, domain, filters ->
         val isPrincipal = user?.esCoachPrincipal == true
         val targetCoachId = filters.coachId.ifBlank { user?.id ?: "user_coach_1" }
-        val coachesList = repository.usuarios.value.filter { it.rol == Rol.COACH }
-        val canchasMap = canchas.associateBy { it.id }
-        val ciudadesMap = ciudades.associateBy { it.id }
-        val jugadoresMap = repository.jugadores.value.associateBy { it.id }
+        val coachesList = domain.usuarios.filter { it.rol == Rol.COACH }
+        val canchasMap = domain.canchas.associateBy { it.id }
+        val ciudadesMap = domain.ciudades.associateBy { it.id }
+        val jugadoresMap = domain.jugadores.associateBy { it.id }
 
-        val jugadoresPorHorario = repository.asignaciones.value.groupBy(
+        val jugadoresPorHorario = domain.asignaciones.groupBy(
             keySelector = { it.horarioId },
             valueTransform = { asig -> jugadoresMap[asig.jugadorId] }
         ).mapValues { entry -> entry.value.filterNotNull().filter { it.estado == EstadoJugador.ACTIVO } }
 
-        val horariosFiltrados = horarios
+        val horariosFiltrados = domain.horarios
             .filter { it.coachId == targetCoachId }
             .let { list ->
                 val dia = filters.dia
@@ -85,7 +110,8 @@ class AgendaCoachViewModel(
             horariosAgrupados = agrupados,
             jugadoresPorHorario = jugadoresPorHorario,
             isCoachPrincipal = isPrincipal,
-            usuarioActual = user
+            usuarioActual = user,
+            errorMessage = filters.errorMessage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -103,17 +129,27 @@ class AgendaCoachViewModel(
 
     fun onSeleccionarHorarioParaEliminar(horario: Horario?) {
         _horarioParaEliminar.value = horario
+        _errorMessage.value = null
     }
 
     fun setHorarioParaEliminar(horario: Horario?) {
         _horarioParaEliminar.value = horario
+        _errorMessage.value = null
     }
 
     fun eliminarHorarioConfirmado() {
         val horario = _horarioParaEliminar.value ?: return
         viewModelScope.launch {
-            repository.eliminarHorario(horario.id)
             _horarioParaEliminar.value = null
+            _errorMessage.value = null
+            val result = repository.eliminarHorario(horario.id)
+            result.onFailure { error ->
+                _errorMessage.value = error.message ?: "Error al eliminar horario"
+            }
         }
+    }
+
+    fun limpiarError() {
+        _errorMessage.value = null
     }
 }

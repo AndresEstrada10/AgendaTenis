@@ -13,7 +13,8 @@ data class AdminCoachesUiState(
     val coaches: List<Usuario> = emptyList(),
     val searchQuery: String = "",
     val coachesFiltrados: List<Usuario> = emptyList(),
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
 )
 
 class AdminCoachesViewModel(
@@ -21,11 +22,13 @@ class AdminCoachesViewModel(
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
+    private val _errorMessage = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<AdminCoachesUiState> = combine(
         repository.usuarios,
-        _searchQuery
-    ) { usuarios, query ->
+        _searchQuery,
+        _errorMessage
+    ) { usuarios, query, error ->
         val coaches = usuarios.filter { it.rol == Rol.COACH }
         val filtrados = if (query.isBlank()) {
             coaches
@@ -39,7 +42,8 @@ class AdminCoachesViewModel(
             coaches = coaches,
             searchQuery = query,
             coachesFiltrados = filtrados,
-            isLoading = false
+            isLoading = false,
+            errorMessage = error
         )
     }.stateIn(
         scope = viewModelScope,
@@ -51,16 +55,23 @@ class AdminCoachesViewModel(
         _searchQuery.value = query
     }
 
+    fun limpiarError() {
+        _errorMessage.value = null
+    }
+
     fun toggleEstadoCoach(coach: Usuario) {
         val nuevoEstado = if (coach.estado == EstadoUsuario.ACTIVO) EstadoUsuario.INACTIVO else EstadoUsuario.ACTIVO
         viewModelScope.launch {
+            _errorMessage.value = null
             repository.guardarCoachAdmin(
                 id = coach.id,
                 nombre = coach.nombre,
                 correo = coach.correo,
                 contrasena = "",
                 estado = nuevoEstado
-            )
+            ).onFailure { err ->
+                _errorMessage.value = err.message ?: "No se pudo cambiar el estado del coach"
+            }
         }
     }
 }

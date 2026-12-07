@@ -42,6 +42,12 @@ class AdminFormCoachViewModel(
                         estado = coach.estado,
                         esEdicion = true
                     )
+                } else {
+                    _uiState.value = AdminFormCoachUiState(
+                        coachId = coachId,
+                        esEdicion = true,
+                        errorMessage = "No se encontró el coach solicitado"
+                    )
                 }
             } else {
                 _uiState.value = AdminFormCoachUiState()
@@ -72,6 +78,8 @@ class AdminFormCoachViewModel(
 
     fun guardar(onSuccess: () -> Unit) {
         val state = _uiState.value
+        if (state.isGuardando) return
+
         val nombre = state.nombre.trim()
         val correo = state.correo.trim()
         val contrasena = state.contrasena
@@ -80,9 +88,16 @@ class AdminFormCoachViewModel(
             _uiState.value = state.copy(errorMessage = "El nombre y correo son obligatorios")
             return
         }
-
+        if (!IAgendaTenisRepository.esCorreoValido(correo)) {
+            _uiState.value = state.copy(errorMessage = "El correo electrónico no tiene un formato válido")
+            return
+        }
         if (state.coachId == null && contrasena.length < 6) {
             _uiState.value = state.copy(errorMessage = "La contraseña debe tener al menos 6 caracteres")
+            return
+        }
+        if (state.coachId != null && contrasena.isNotBlank() && contrasena.length < 6) {
+            _uiState.value = state.copy(errorMessage = "La nueva contraseña debe tener al menos 6 caracteres")
             return
         }
 
@@ -95,11 +110,11 @@ class AdminFormCoachViewModel(
                 contrasena = contrasena,
                 estado = state.estado
             )
-            _uiState.value = _uiState.value.copy(isGuardando = false)
             result.onSuccess {
                 onSuccess()
             }.onFailure { error ->
                 _uiState.value = _uiState.value.copy(
+                    isGuardando = false,
                     errorMessage = error.message ?: "Error al guardar coach"
                 )
             }

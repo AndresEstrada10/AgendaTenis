@@ -1,5 +1,6 @@
 package com.example.agendatenis
 
+import com.example.agendatenis.data.datasource.InMemoryAgendaTenisDataSource
 import com.example.agendatenis.model.*
 import com.example.agendatenis.repository.AgendaTenisRepository
 import kotlinx.coroutines.runBlocking
@@ -15,7 +16,7 @@ class BusinessRulesTest {
 
     @Before
     fun setUp() {
-        repository = AgendaTenisRepository.getInstance()
+        repository = AgendaTenisRepository.createForDataSource(InMemoryAgendaTenisDataSource())
     }
 
     @Test
@@ -166,11 +167,11 @@ class BusinessRulesTest {
             id = "user_coach_2",
             nombre = "Mariana Silva",
             correo = "mariana@agendatenis.com",
-            contrasena = "coach123",
+            contrasena = "test_coach_pass",
             estado = EstadoUsuario.INACTIVO
         )
 
-        val loginRes = repository.iniciarSesion("mariana@agendatenis.com", "coach123")
+        val loginRes = repository.iniciarSesion("mariana@agendatenis.com", "test_coach_pass")
         assertTrue(loginRes.isFailure)
         assertTrue(loginRes.exceptionOrNull()?.message?.contains("desactivada") == true)
     }

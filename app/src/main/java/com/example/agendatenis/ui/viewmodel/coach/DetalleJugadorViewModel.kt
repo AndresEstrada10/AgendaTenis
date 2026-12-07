@@ -43,24 +43,49 @@ class DetalleJugadorViewModel(
         val mensaje: String?
     )
 
+    private data class DomainDetalleData(
+        val jugadores: List<Jugador>,
+        val pagos: List<Pago>,
+        val asignaciones: List<Asignacion>,
+        val horarios: List<Horario>,
+        val canchas: List<Cancha>,
+        val usuarios: List<Usuario>
+    )
+
     private val dialogsState = combine(_mostrarDialogEliminarJugador, _pagoParaEliminar, _mensajeResultado) { d, p, m ->
         DialogsState(d, p, m)
     }
 
-    val uiState: StateFlow<DetalleJugadorUiState> = combine(
-        _jugadorId,
+    private val catalogosYCoachesFlow = combine(
+        repository.horarios,
+        repository.canchas,
+        repository.usuarios,
+        repository.configs
+    ) { horarios, canchas, usuarios, _ ->
+        Triple(horarios, canchas, usuarios)
+    }
+
+    private val domainDetalleFlow = combine(
         repository.jugadores,
         repository.pagos,
         repository.asignaciones,
+        catalogosYCoachesFlow
+    ) { jugadores, pagos, asignaciones, (horarios, canchas, usuarios) ->
+        DomainDetalleData(jugadores, pagos, asignaciones, horarios, canchas, usuarios)
+    }
+
+    val uiState: StateFlow<DetalleJugadorUiState> = combine(
+        _jugadorId,
+        domainDetalleFlow,
         dialogsState
-    ) { jId, jugadores, pagos, asignaciones, dialogs ->
-        val jugador = jugadores.firstOrNull { it.id == jId }
+    ) { jId, domain, dialogs ->
+        val jugador = domain.jugadores.firstOrNull { it.id == jId }
         val calc = if (jugador != null) repository.calcularEstadoPago(jugador.id) else null
-        val jugadorPagos = pagos.filter { it.jugadorId == jId }.sortedByDescending { it.fecha }
-        val asignadosHorariosIds = asignaciones.filter { it.jugadorId == jId }.map { it.horarioId }.toSet()
-        val jugadorHorarios = repository.horarios.value.filter { it.id in asignadosHorariosIds }
-        val canchasMap = repository.canchas.value.associateBy { it.id }
-        val coach = jugador?.let { j -> repository.usuarios.value.firstOrNull { it.id == j.coachId } }
+        val jugadorPagos = domain.pagos.filter { it.jugadorId == jId }.sortedByDescending { it.fecha }
+        val asignadosHorariosIds = domain.asignaciones.filter { it.jugadorId == jId }.map { it.horarioId }.toSet()
+        val jugadorHorarios = domain.horarios.filter { it.id in asignadosHorariosIds }
+        val canchasMap = domain.canchas.associateBy { it.id }
+        val coach = jugador?.let { j -> domain.usuarios.firstOrNull { it.id == j.coachId } }
 
         DetalleJugadorUiState(
             jugador = jugador,
@@ -110,7 +135,7 @@ class DetalleJugadorViewModel(
                 _mensajeResultado.value = mensaje
                 onSuccess(mensaje)
             }.onFailure { error ->
-                _mensajeResultado.value = error.message
+                _mensajeResultado.value = error.message ?: "Error al eliminar jugador"
             }
         }
     }
@@ -122,9 +147,13 @@ class DetalleJugadorViewModel(
     fun eliminarPago(onSuccess: () -> Unit) {
         val pago = _pagoParaEliminar.value ?: return
         viewModelScope.launch {
-            repository.eliminarPago(pago.id)
             _pagoParaEliminar.value = null
-            onSuccess()
+            val result = repository.eliminarPago(pago.id)
+            result.onSuccess {
+                onSuccess()
+            }.onFailure { error ->
+                _mensajeResultado.value = error.message ?: "Error al eliminar el pago"
+            }
         }
     }
 

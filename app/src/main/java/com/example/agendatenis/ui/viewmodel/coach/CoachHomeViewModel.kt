@@ -3,9 +3,7 @@ package com.example.agendatenis.ui.viewmodel.coach
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agendatenis.data.repository.IAgendaTenisRepository
-import com.example.agendatenis.model.ClaseHoyItem
-import com.example.agendatenis.model.RecordatorioItem
-import com.example.agendatenis.model.Usuario
+import com.example.agendatenis.model.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -24,12 +22,20 @@ class CoachHomeViewModel(
 
     private val _dialogRecordatoriosVisible = MutableStateFlow(false)
 
+    private val agendaChangesFlow = combine(
+        repository.horarios,
+        repository.asignaciones,
+        repository.canchas,
+        repository.ciudades,
+        repository.configs
+    ) { _, _, _, _, _ -> Unit }
+
     val uiState: StateFlow<CoachHomeUiState> = combine(
         repository.usuarioActual,
         repository.bannerMensaje,
         repository.pagos,
         repository.jugadores,
-        _dialogRecordatoriosVisible
+        combine(_dialogRecordatoriosVisible, agendaChangesFlow) { dialogVisible, _ -> dialogVisible }
     ) { user, banner, _, _, dialogVisible ->
         val coachId = user?.id ?: "user_coach_1"
         val recordatorios = repository.obtenerRecordatoriosParaCoach(coachId)

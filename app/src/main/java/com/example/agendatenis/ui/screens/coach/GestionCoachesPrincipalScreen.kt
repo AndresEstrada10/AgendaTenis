@@ -32,13 +32,15 @@ fun GestionCoachesPrincipalScreen(
     onSetJugadorParaReasignar: (Jugador?) -> Unit,
     onReasignarCoach: (jugadorId: String, nuevoCoachId: String) -> Unit,
     onSetHorarioParaEliminar: (Horario?) -> Unit,
-    onConfirmarEliminarHorario: () -> Unit
+    onConfirmarEliminarHorario: () -> Unit,
+    onLimpiarError: () -> Unit = {}
 ) {
     val canchasMap = uiState.canchasMap
     val ciudadesMap = uiState.ciudadesMap
     val coaches = uiState.coaches
     val jugadorParaReasignar = uiState.jugadorParaReasignar
     val horarioAEliminar = uiState.horarioParaEliminar
+    val coachPrincipalNombre = uiState.usuarioActual?.nombre?.takeIf { it.isNotBlank() } ?: "Coach Principal"
 
     // Diálogo Reasignar Jugador
     if (jugadorParaReasignar != null) {
@@ -103,7 +105,7 @@ fun GestionCoachesPrincipalScreen(
                     Column {
                         Text("Gestión de Coaches", fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Coach Principal (Jorge Sanmartin)",
+                            text = "Coach Principal ($coachPrincipalNombre)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -126,6 +128,33 @@ fun GestionCoachesPrincipalScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 40.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = uiState.errorMessage,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = onLimpiarError) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Cerrar",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -152,7 +181,7 @@ fun GestionCoachesPrincipalScreen(
 
             items(uiState.coachesGestion) { itemGestion ->
                 val coach = itemGestion.coach
-                val esElMismo = coach.id == "user_coach_1"
+                val esElMismo = coach.id == uiState.usuarioActual?.id || coach.id == "user_coach_1"
                 val jugadoresDelCoach = itemGestion.jugadoresDesignados
                 val horariosDelCoach = itemGestion.horariosDesignados
                 val canchasDesignadas = itemGestion.canchasDesignadas

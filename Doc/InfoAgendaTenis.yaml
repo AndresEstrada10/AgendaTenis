@@ -1,16 +1,16 @@
-# Estado verificado contra el codigo fuente el 2026-11-22.
-# Describe el sistema existente tras la implementacion de la Etapa 3: Arquitectura MVVM, sincronizacion global del tema, valores individuales y recordatorios automaticos por correo.
+# Estado verificado contra el codigo fuente el 2026-12-06.
+# Describe el sistema existente tras la implementacion de la Etapa 4 (Parte 1: Capa de Datos Real con Supabase, Arquitectura Limpia y Seguridad).
 app:
   nombre: AgendaTenis
   plataforma: Android nativo
   lenguaje: Kotlin
-  arquitectura: MVVM (Model-View-ViewModel) con MAD Skills, Coroutines, StateFlow, DataStore Preferences y DI limpia
+  arquitectura: MVVM (Model-View-ViewModel) con MAD Skills, Coroutines, StateFlow, DataStore Preferences, Retrofit/OkHttp y DI limpia
   interfaz: Jetpack Compose y Material 3 con State Hoisting estricto
   navegacion: Navigation Compose con NavHost y NavController
   sdk: {minimo: 33, objetivo: 37, compilacion: 37}
   proposito: Organizar jugadores con cuota mensual individual, horarios, canchas, registros de pagos y recordatorios automaticos por correo.
-  almacenamiento: Single Source of Truth (SSOT) con InMemoryAgendaTenisDataSource y StateFlow reactivos; persistencia global de apariencia con DataStoreThemeRepository; retardos asincronos simulados (delay) y operaciones en Dispatchers.IO; esquema y backend en Supabase.
-  persistencia_entre_procesos: Backend en Supabase PostgreSQL con ejecucion de tareas mediante Supabase Cron y Resend.
+  almacenamiento: Single Source of Truth (SSOT) con SupabaseAgendaTenisDataSource (Supabase Auth + PostgREST HTTPS) y StateFlow reactivos; tokens de sesion en DataStoreSessionStorage (excluidos de respaldo en la nube); tema global en DataStoreThemeRepository; operaciones de red y persistencia en Dispatchers.IO. InMemoryAgendaTenisDataSource reside exclusivamente en src/test para pruebas unitarias.
+  persistencia_entre_procesos: Backend en Supabase PostgreSQL con politicas RLS por rol, trigger de auto-registro seguro en auth.users y ejecucion programada de tareas mediante Supabase Cron y Resend.
   ui:
     temas: [claro, oscuro, sistema]
     colores: Verde primario, fondos neutros, amarillo para acciones destacadas y rojo para acciones destructivas.
@@ -25,7 +25,7 @@ roles:
     criterio_existente: 'Usuario.esCoachPrincipal: rol COACH y (id user_coach_1 o nombre que contenga Jorge sin distinguir mayusculas).'
     usuario_demostracion: Jorge Sanmartin
     capacidades_existentes: [ver coaches, consultar canchas y horarios asignados, crear y editar horarios de otros coaches, eliminar horarios, consultar jugadores y reasignar coach]
-  limite: Los filtros y accesos de rol se respetan tanto en cliente como en los servicios de backend.
+  limite: Los filtros y accesos de rol se respetan tanto en cliente como en los servicios de backend mediante RLS.
 
 navegacion:
   comun: Splash -> Login <-> Registro -> principal segun rol
@@ -73,14 +73,20 @@ arquitectura_mvvm_etapa_3:
     data:
       datasource:
         - AgendaTenisDataSource (interfaz contract de SSOT y flujos StateFlow)
-        - InMemoryAgendaTenisDataSource (implementacion en memoria con delay simulado y Dispatchers.IO)
+        - SupabaseAgendaTenisDataSource (implementacion real de produccion conectada a Supabase Auth + PostgREST en Dispatchers.IO)
+        - InMemoryAgendaTenisDataSource (movida a src/test exclusivamente para pruebas unitarias; marcador en src/main)
+      remote:
+        - SupabaseConfig (lectura desde BuildConfig y validacion estricta HTTPS)
+        - SupabaseApiService (interfaces Retrofit SupabaseAuthApi y SupabaseRestApi + interceptores apikey y Kotlinx Serialization)
+        - SupabaseDtos (DTOs serializables y mapeadores bidireccionales hacia modelos de dominio)
+        - SessionStorage / DataStoreSessionStorage (persistencia condicional de tokens de sesion segun recordarSesion)
       repository:
         - IAgendaTenisRepository (interfaz que desacopla la UI de las fuentes de datos)
-        - AgendaTenisRepositoryImpl (implementacion de logica de negocio y Dispatchers.IO)
+        - AgendaTenisRepositoryImpl (logica de negocio, validaciones de dominio, traduccion de DataSourceException a Result<T> y Dispatchers.IO)
         - ThemeRepository (contrato para persistencia global de apariencia)
         - DataStoreThemeRepository (persistencia reactiva del tema en DataStore Preferences)
     di:
-      - AppContainer / DefaultAppContainer (inyeccion manual estructurada de dependencias con getThemeRepository)
+      - AppContainer / DefaultAppContainer (inyeccion manual de SupabaseConfig, DataStoreSessionStorage, Retrofit, SupabaseAgendaTenisDataSource, Repository y ThemeRepository)
       - ViewModelFactory (ViewModelProvider.Factory para instanciar todos los ViewModels desacoplados)
     ui:
       screens:
@@ -96,15 +102,32 @@ arquitectura_mvvm_etapa_3:
         - SelectorTema (selector unificado para Claro, Oscuro o Sistema)
       state_hoisting: Estricto. Ningun composable hijo recibe instancias de ViewModel; solo reciben UiState y lambdas () -> Unit o (T) -> Unit.
       ciclo_de_vida: Consumo reactivo seguro mediante collectAsStateWithLifecycle().
+      aislamiento_capas: Sin imports de retrofit2, okhttp3, supabase, Room, Firebase, DTOs ni DataSourceException en ui o viewmodel.
     legacy_support:
       - AgendaTenisRepository facade (Singleton compatible que delega en IAgendaTenisRepository via DefaultAppContainer).
 
+seguridad_y_rls_etapa_4_parte_1:
+  credenciales_cliente:
+    - Variables configurables SUPABASE_URL y SUPABASE_ANON_KEY leidas desde local.properties o variables de entorno hacia BuildConfig en app/build.gradle.kts.
+    - Plantilla local.properties.example versionada; local.properties, supabase/.env y keystores ignorados en .gitignore.
+    - Cero secretos, service_role, tokens JWT o llaves privadas embebidos en codigo fuente, recursos XML, Gradle o historial Git.
+  transporte_y_manifiesto:
+    - AndroidManifest.xml sin usesCleartextTraffic; solo MainActivity con android:exported="true".
+    - SupabaseConfig exige esquema HTTPS en produccion (solo permite localhost/127.0.0.1/[::1] en pruebas locales).
+    - Refresh automatico de JWT ante HTTP 401 sincronizado con Mutex en SupabaseAgendaTenisDataSource.
+    - backup_rules.xml y data_extraction_rules.xml excluyen datastore/agendatenis_session.preferences_pb del respaldo en la nube y transferencia.
+  base_de_datos_y_rls:
+    - Migracion supabase/migrations/20261206_complete_schema_and_rls.sql define tablas usuarios, ciudades, canchas, horarios, asignaciones y extension de configuraciones.
+    - Trigger handle_new_auth_user() vincula auth.users -> public.usuarios asignando siempre rol='COACH' y configuracion inicial.
+    - RLS habilitado en todas las 9 tablas (usuarios, ciudades, canchas, jugadores, horarios, asignaciones, pagos, configuraciones, recordatorios_envios).
+    - Politicas coherentes con roles ADMIN, COACH_PRINCIPAL y COACH usando funciones SECURITY DEFINER (is_admin, is_coach_principal, current_usuario_id, is_active_authenticated).
+
 comportamiento_existente:
   autenticacion:
-    - Credenciales y usuarios de demostracion en memoria; compatible con supabase auth.
+    - Autenticacion real contra Supabase Auth (/auth/v1/token y /auth/v1/signup) y carga de perfil desde public.usuarios.
     - Correo unico, campos obligatorios y contrasena de al menos 6 caracteres con confirmacion en el registro.
-    - Un usuario inactivo no puede iniciar sesion.
-    - Cerrar sesion borra usuarioActual; recordarSesion se conserva en memoria y preferencias.
+    - Un usuario inactivo no puede iniciar sesion (cierra sesion y limpia tokens locales).
+    - Cerrar sesion invoca logout remoto (tolerante a falta de red), limpia tokens y vacia StateFlows de dominio.
   pagos_y_valores_individuales:
     - Planes eliminados del sistema: cada jugador tiene su cuota mensual individual fijada de manera personalizada e independiente de su nivel.
     - Tanto el usuario COACH como el ADMIN pueden establecer y modificar el valor mensual y correo del jugador.
@@ -121,18 +144,25 @@ comportamiento_existente:
     - Idempotencia y prevencion estricta de duplicados mediante la tabla recordatorios_envios y restriccion UNIQUE(jugador_id, ciclo_fecha_pago, tipo_recordatorio).
     - Estado de envio condicionado a confirmacion efectiva del proveedor Resend (HTTP 200/201 + ID retornado); no se marca como enviado en caso de fallo.
   jugadores_y_horarios:
+    - Formularios completos (FormJugadorScreen, AdminFormCoachScreen con contrasena inicial en creacion e info de seguridad en edicion, FormPagoScreen, FormHorarioScreen) con validacion de obligatorios, correo, telefono (>=7 digitos), fecha, montos (>0), prevencion de doble toque (isGuardando) y visualizacion de errores en todas las pantallas.
     - Un jugador tiene correo, cuota individual, coach asignado y asignaciones a horarios.
     - Rechaza horarios solapados del mismo coach y dia; permite coincidencias de otros coaches en la cancha.
     - No elimina ciudades con canchas ni canchas con horarios.
     - Eliminar un jugador con pagos lo inactiva y elimina sus asignaciones para preservar su historial; sin pagos lo borra definitivamente.
     - Reasignar un jugador cambia su coach y conserva las asignaciones existentes.
-  configuracion: Tema reactivo y global persistente con DataStore Preferences, recordarSesion y anticipacion de recordatorios limitada a 1 a 7 dias con valor inicial de 3.
+  configuracion: Tema reactivo y global persistente con DataStore Preferences, recordarSesion y anticipacion de recordatorios limitada a 1 a 7 dias con valor inicial de 3, sincronizada con Supabase en configuraciones.
 
 verificacion:
   compilacion: ':app:assembleDebug completado exitosamente.'
-  pruebas: ':app:testDebugUnitTest completado exitosamente con 19 pruebas (12 de reglas de negocio + 1 default + 4 de arquitectura MVVM y ViewModels + 2 de persistencia de tema) al 100% aprobadas.'
+  pruebas_unitarias: ':app:testDebugUnitTest completado exitosamente con 37 pruebas (12 BusinessRulesTest + 11 SupabaseDataSourceTest con MockWebServer HTTP/401/RLS/rollback/red + 6 FormViewModelsTest + 5 ViewModelArchitectureTest con reactividad de CoachHomeViewModel + 2 ThemeRepositoryTest + 1 ExampleUnitTest), 37 aprobadas, 0 omitidas, 0 fallidas.'
   cobertura_arquitectura:
-    - Flujo UI (Compose) -> ViewModel -> Repository -> DataSource verificado y conectado.
-    - Single Source of Truth (SSOT) garantizado mediante StateFlow y DataStore Preferences.
-    - Dispatchers.IO en todas las operaciones asincronas de lectura/escritura con delays simulados de 40ms.
+    - Flujo UI (Compose) -> ViewModel -> Repository -> DataSource verificado y conectado, con observacion reactiva completa en CoachHomeViewModel, DetalleJugadorViewModel, JugadoresViewModel y AdminHomeViewModel.
+    - Single Source of Truth (SSOT) garantizado mediante StateFlow (con rollback de sesion/asignaciones ante fallos de red), DataStoreSessionStorage y DataStoreThemeRepository.
+    - Dispatchers.IO en todas las operaciones asincronas de red y disco; cero runBlocking/GlobalScope en src/main.
     - DI estructurada con AppContainer y ViewModelFactory sin acoplamiento.
+
+pendientes_externos:
+  - Configurar SUPABASE_URL y SUPABASE_ANON_KEY reales en local.properties (actualmente solo contiene sdk.dir).
+  - Ejecutar la migracion supabase/migrations/20261206_complete_schema_and_rls.sql en el proyecto real de Supabase y verificar usuarios semilla en auth.users / public.usuarios.
+  - Probar la app compilada en emulador o dispositivo fisico conectado contra el proyecto real de Supabase (no habia dispositivo conectado ni credenciales reales en este entorno).
+  - Etapas siguientes (Parte 2 y Parte 3): integracion de envios de correo de pago y notificaciones de sesiones desde la app.

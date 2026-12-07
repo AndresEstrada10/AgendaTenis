@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,6 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agendatenis.model.*
@@ -228,7 +232,8 @@ fun AdminCoachesScreen(
     onSearchQueryChange: (String) -> Unit,
     onToggleEstadoCoach: (Usuario) -> Unit,
     onNavigateToCrearCoach: () -> Unit,
-    onNavigateToEditarCoach: (String) -> Unit
+    onNavigateToEditarCoach: (String) -> Unit,
+    onLimpiarError: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -253,6 +258,33 @@ fun AdminCoachesScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onLimpiarError) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+
             BuscadorLista(
                 query = uiState.searchQuery,
                 onQueryChange = onSearchQueryChange,
@@ -332,7 +364,8 @@ fun AdminFormCoachScreen(
     onContrasenaChange: (String) -> Unit,
     onEstadoChange: (EstadoUsuario) -> Unit,
     onGuardarClick: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onTogglePasswordVisibility: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -372,6 +405,7 @@ fun AdminFormCoachScreen(
                 value = uiState.nombre,
                 onValueChange = onNombreChange,
                 label = { Text("Nombre Completo *") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             )
@@ -380,17 +414,43 @@ fun AdminFormCoachScreen(
                 value = uiState.correo,
                 onValueChange = onCorreoChange,
                 label = { Text("Correo Electrónico *") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             )
 
-            OutlinedTextField(
-                value = uiState.contrasena,
-                onValueChange = onContrasenaChange,
-                label = { Text(if (!uiState.esEdicion) "Contraseña inicial (min 6 car.) *" else "Nueva Contraseña (dejar en blanco para no cambiar)") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp)
-            )
+            if (!uiState.esEdicion) {
+                OutlinedTextField(
+                    value = uiState.contrasena,
+                    onValueChange = onContrasenaChange,
+                    label = { Text("Contraseña inicial (min 6 car.) *") },
+                    trailingIcon = {
+                        val icon = if (uiState.isPasswordVisible) Icons.Default.Info else Icons.Default.Lock
+                        IconButton(onClick = onTogglePasswordVisibility) {
+                            Icon(imageVector = icon, contentDescription = null)
+                        }
+                    },
+                    visualTransformation = if (uiState.isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Text(
+                        text = "La contraseña inicial se define al crear el coach y no puede sobrescribirse desde la app por seguridad de Supabase Auth.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             // Switch Estado (Activo / Inactivo) -> RN-21
             Card(
@@ -455,7 +515,8 @@ fun AdminJugadoresScreen(
     onSeleccionarJugadorParaReasignar: (Jugador?) -> Unit,
     onConfirmarReasignarCoach: (String, String) -> Unit,
     onNavigateToDetalleJugador: (String) -> Unit,
-    onNavigateToCrearJugador: () -> Unit = {}
+    onNavigateToCrearJugador: () -> Unit = {},
+    onLimpiarError: () -> Unit = {}
 ) {
     // Modal para Reasignar Coach (A-06)
     if (uiState.jugadorParaReasignar != null) {
@@ -524,6 +585,33 @@ fun AdminJugadoresScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onLimpiarError) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+
             BuscadorLista(
                 query = uiState.searchQuery,
                 onQueryChange = onSearchQueryChange,
@@ -665,39 +753,61 @@ fun AdminCatalogosScreen(
         var nombreCiudad by remember { mutableStateOf(ciudadParaEditar?.nombre ?: "") }
         AlertDialog(
             onDismissRequest = {
-                mostrarDialogNuevaCiudad = false
-                ciudadParaEditar = null
+                if (!uiState.isGuardando) {
+                    mostrarDialogNuevaCiudad = false
+                    ciudadParaEditar = null
+                    localError = null
+                }
             },
             title = { Text(if (ciudadParaEditar == null) "Nueva Ciudad" else "Editar Ciudad") },
             text = {
-                OutlinedTextField(
-                    value = nombreCiudad,
-                    onValueChange = { nombreCiudad = it },
-                    label = { Text("Nombre de la ciudad") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (localError != null) {
+                        Text(
+                            text = localError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    OutlinedTextField(
+                        value = nombreCiudad,
+                        onValueChange = {
+                            nombreCiudad = it
+                            localError = null
+                        },
+                        label = { Text("Nombre de la ciudad *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    onGuardarCiudad(ciudadParaEditar?.id, nombreCiudad) { success, err ->
-                        if (success) {
-                            mostrarDialogNuevaCiudad = false
-                            ciudadParaEditar = null
-                            localError = null
-                        } else {
-                            localError = err
+                Button(
+                    enabled = !uiState.isGuardando,
+                    onClick = {
+                        onGuardarCiudad(ciudadParaEditar?.id, nombreCiudad) { success, err ->
+                            if (success) {
+                                mostrarDialogNuevaCiudad = false
+                                ciudadParaEditar = null
+                                localError = null
+                            } else {
+                                localError = err
+                            }
                         }
                     }
-                }) {
-                    Text("Guardar")
+                ) {
+                    Text(if (uiState.isGuardando) "Guardando..." else "Guardar")
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    mostrarDialogNuevaCiudad = false
-                    ciudadParaEditar = null
-                }) {
+                TextButton(
+                    enabled = !uiState.isGuardando,
+                    onClick = {
+                        mostrarDialogNuevaCiudad = false
+                        ciudadParaEditar = null
+                        localError = null
+                    }
+                ) {
                     Text("Cancelar")
                 }
             }
@@ -733,16 +843,29 @@ fun AdminCatalogosScreen(
 
         AlertDialog(
             onDismissRequest = {
-                ciudadIdParaNuevaCancha = null
-                canchaParaEditar = null
+                if (!uiState.isGuardando) {
+                    ciudadIdParaNuevaCancha = null
+                    canchaParaEditar = null
+                    localError = null
+                }
             },
             title = { Text(if (canchaParaEditar == null) "Nueva Cancha" else "Editar Cancha") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (localError != null) {
+                        Text(
+                            text = localError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     OutlinedTextField(
                         value = nombreCancha,
-                        onValueChange = { nombreCancha = it },
-                        label = { Text("Nombre de la Cancha") },
+                        onValueChange = {
+                            nombreCancha = it
+                            localError = null
+                        },
+                        label = { Text("Nombre de la Cancha *") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -756,25 +879,32 @@ fun AdminCatalogosScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onGuardarCancha(canchaParaEditar?.id, nombreCancha, refCancha, cid) { success, err ->
-                        if (success) {
-                            ciudadIdParaNuevaCancha = null
-                            canchaParaEditar = null
-                            localError = null
-                        } else {
-                            localError = err
+                Button(
+                    enabled = !uiState.isGuardando,
+                    onClick = {
+                        onGuardarCancha(canchaParaEditar?.id, nombreCancha, refCancha, cid) { success, err ->
+                            if (success) {
+                                ciudadIdParaNuevaCancha = null
+                                canchaParaEditar = null
+                                localError = null
+                            } else {
+                                localError = err
+                            }
                         }
                     }
-                }) {
-                    Text("Guardar")
+                ) {
+                    Text(if (uiState.isGuardando) "Guardando..." else "Guardar")
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    ciudadIdParaNuevaCancha = null
-                    canchaParaEditar = null
-                }) {
+                TextButton(
+                    enabled = !uiState.isGuardando,
+                    onClick = {
+                        ciudadIdParaNuevaCancha = null
+                        canchaParaEditar = null
+                        localError = null
+                    }
+                ) {
                     Text("Cancelar")
                 }
             }
@@ -837,7 +967,10 @@ fun AdminCatalogosScreen(
 
         item {
             Button(
-                onClick = { mostrarDialogNuevaCiudad = true },
+                onClick = {
+                    localError = null
+                    mostrarDialogNuevaCiudad = true
+                },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 shape = RoundedCornerShape(10.dp)
@@ -876,10 +1009,19 @@ fun AdminCatalogosScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Row {
-                                IconButton(onClick = { ciudadParaEditar = ciudad }, modifier = Modifier.size(32.dp)) {
+                                IconButton(
+                                    onClick = {
+                                        localError = null
+                                        ciudadParaEditar = ciudad
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
                                     Icon(Icons.Default.Edit, contentDescription = "Editar Ciudad", modifier = Modifier.size(18.dp))
                                 }
-                                IconButton(onClick = { ciudadParaEliminar = ciudad }, modifier = Modifier.size(32.dp)) {
+                                IconButton(
+                                    onClick = { ciudadParaEliminar = ciudad },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
                                     Icon(Icons.Default.Delete, contentDescription = "Eliminar Ciudad", tint = TennisRedDestructive, modifier = Modifier.size(18.dp))
                                 }
                             }
@@ -923,10 +1065,19 @@ fun AdminCatalogosScreen(
                                             }
                                         }
                                         Row {
-                                            IconButton(onClick = { canchaParaEditar = cancha }, modifier = Modifier.size(32.dp)) {
+                                            IconButton(
+                                                onClick = {
+                                                    localError = null
+                                                    canchaParaEditar = cancha
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
                                                 Icon(Icons.Default.Edit, contentDescription = "Editar Cancha", modifier = Modifier.size(16.dp))
                                             }
-                                            IconButton(onClick = { canchaParaEliminar = cancha }, modifier = Modifier.size(32.dp)) {
+                                            IconButton(
+                                                onClick = { canchaParaEliminar = cancha },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
                                                 Icon(Icons.Default.Delete, contentDescription = "Eliminar Cancha", tint = TennisRedDestructive, modifier = Modifier.size(16.dp))
                                             }
                                         }
@@ -938,7 +1089,10 @@ fun AdminCatalogosScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         TextButton(
-                            onClick = { ciudadIdParaNuevaCancha = ciudad.id },
+                            onClick = {
+                                localError = null
+                                ciudadIdParaNuevaCancha = ciudad.id
+                            },
                             modifier = Modifier.align(Alignment.End)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -959,7 +1113,8 @@ fun AdminConfiguracionScreen(
     temaSeleccionado: TemaApp?,
     onCambiarTema: (TemaApp?) -> Unit,
     onSetMostrarConfirmarLogout: (Boolean) -> Unit,
-    onLogoutConfirmado: () -> Unit
+    onLogoutConfirmado: () -> Unit,
+    onLimpiarError: () -> Unit = {}
 ) {
     if (uiState.mostrarConfirmarLogout) {
         ConfirmacionDialog(
@@ -987,6 +1142,30 @@ fun AdminConfiguracionScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onLimpiarError) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),

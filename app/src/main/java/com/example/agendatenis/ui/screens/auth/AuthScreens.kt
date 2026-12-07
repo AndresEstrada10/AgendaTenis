@@ -30,7 +30,7 @@ fun SplashScreen(
     onTimeout: () -> Unit
 ) {
     LaunchedEffect(Unit) {
-        delay(1600)
+        delay(1200)
         onTimeout()
     }
 
@@ -84,9 +84,7 @@ fun LoginScreen(
     onTogglePasswordVisibility: () -> Unit,
     onRecordarSesionChange: (Boolean) -> Unit,
     onLoginClick: () -> Unit,
-    onNavigateToRegistro: () -> Unit,
-    onQuickLoginCoach: () -> Unit = {},
-    onQuickLoginAdmin: () -> Unit = {}
+    onNavigateToRegistro: () -> Unit
 ) {
     val scrollState = rememberScrollState()
 
@@ -140,6 +138,7 @@ fun LoginScreen(
             onValueChange = onCorreoChange,
             label = { Text("Correo Electrónico") },
             leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp)
@@ -203,40 +202,11 @@ fun LoginScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        TextButton(onClick = onNavigateToRegistro) {
-            Text("¿Eres nuevo coach? Regístrate aquí")
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "Acceso Rápido para Pruebas (Mock)",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        TextButton(
+            onClick = onNavigateToRegistro,
+            enabled = !uiState.isLoading
         ) {
-            OutlinedButton(
-                onClick = onQuickLoginCoach,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text("Coach Jorge", fontSize = 12.sp)
-            }
-
-            OutlinedButton(
-                onClick = onQuickLoginAdmin,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text("Admin Andres", fontSize = 12.sp)
-            }
+            Text("¿Eres nuevo coach? Regístrate aquí")
         }
     }
 }
@@ -311,6 +281,7 @@ fun RegistroScreen(
             onValueChange = onCorreoChange,
             label = { Text("Correo Electrónico *") },
             leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp)
@@ -378,7 +349,10 @@ fun RegistroScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        TextButton(onClick = onNavigateToLogin) {
+        TextButton(
+            onClick = onNavigateToLogin,
+            enabled = !uiState.isLoading
+        ) {
             Text("¿Ya tienes cuenta? Inicia sesión")
         }
     }

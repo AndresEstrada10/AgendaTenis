@@ -343,7 +343,8 @@ fun JugadoresListScreen(
     onSeleccionarJugadorParaReasignar: (Jugador?) -> Unit,
     onReasignarCoach: (jugadorId: String, nuevoCoachId: String) -> Unit,
     onNavigateToDetalleJugador: (String) -> Unit,
-    onNavigateToCrearJugador: () -> Unit
+    onNavigateToCrearJugador: () -> Unit,
+    onLimpiarError: () -> Unit = {}
 ) {
     val isCoachPrincipal = uiState.isCoachPrincipal
     val coachId = uiState.coachId
@@ -431,6 +432,33 @@ fun JugadoresListScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onLimpiarError) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+
             // Buscador en lista
             BuscadorLista(
                 query = searchQuery,
@@ -625,7 +653,8 @@ fun ConfiguracionCoachScreen(
     onCambiarRecordarSesion: (Boolean) -> Unit,
     onCambiarDiasAnticipacion: (Int) -> Unit,
     onSetMostrarConfirmarLogout: (Boolean) -> Unit,
-    onCerrarSesion: () -> Unit
+    onCerrarSesion: () -> Unit,
+    onLimpiarError: () -> Unit = {}
 ) {
     val recordarSesion = uiState.recordarSesion
     val diasAnticipacion = uiState.diasAnticipacion
@@ -657,6 +686,30 @@ fun ConfiguracionCoachScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onLimpiarError) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
             // Tema
             Card(
                 modifier = Modifier.fillMaxWidth(),

@@ -17,6 +17,7 @@ data class FormJugadorUiState(
     val telefono: String = "",
     val correo: String = "",
     val fechaInicio: LocalDate = LocalDate.now(),
+    val fechaInicioTexto: String = LocalDate.now().toString(),
     val valorMensual: String = "50.0",
     val coachId: String = "",
     val horariosSeleccionados: Set<String> = emptySet(),
@@ -48,8 +49,15 @@ class FormJugadorViewModel(
             var correo = ""
             var fechaInicio = LocalDate.now()
             var valorMensual = "50.0"
-            var targetCoachId = coachId
+            var targetCoachId = if (coachesList.any { it.id == coachId }) {
+                coachId
+            } else {
+                coachesList.firstOrNull { it.estado == EstadoUsuario.ACTIVO }?.id
+                    ?: coachesList.firstOrNull()?.id
+                    ?: ""
+            }
             var horariosSel = emptySet<String>()
+            var errorInit: String? = null
 
             if (jugadorId != null) {
                 val j = repository.jugadores.value.firstOrNull { it.id == jugadorId }
@@ -64,6 +72,8 @@ class FormJugadorViewModel(
                         .filter { it.jugadorId == jugadorId }
                         .map { it.horarioId }
                         .toSet()
+                } else {
+                    errorInit = "No se encontró el jugador solicitado"
                 }
             }
 
@@ -75,6 +85,7 @@ class FormJugadorViewModel(
                 telefono = telefono,
                 correo = correo,
                 fechaInicio = fechaInicio,
+                fechaInicioTexto = fechaInicio.toString(),
                 valorMensual = valorMensual,
                 coachId = targetCoachId,
                 horariosSeleccionados = horariosSel,
@@ -82,6 +93,7 @@ class FormJugadorViewModel(
                 horariosDisponibles = horariosDisponibles,
                 canchasMap = canchasMap,
                 ciudadesMap = ciudadesMap,
+                errorMessage = errorInit,
                 esEdicion = jugadorId != null
             )
             initialized = true
@@ -101,7 +113,24 @@ class FormJugadorViewModel(
     }
 
     fun onFechaInicioChange(fecha: LocalDate) {
-        _uiState.update { it.copy(fechaInicio = fecha) }
+        _uiState.update {
+            it.copy(
+                fechaInicio = fecha,
+                fechaInicioTexto = fecha.toString(),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun onFechaInicioTextoChange(texto: String) {
+        val parsed = runCatching { LocalDate.parse(texto.trim()) }.getOrNull()
+        _uiState.update {
+            it.copy(
+                fechaInicioTexto = texto,
+                fechaInicio = parsed ?: it.fechaInicio,
+                errorMessage = null
+            )
+        }
     }
 
     fun onValorMensualChange(valor: String) {
@@ -114,7 +143,8 @@ class FormJugadorViewModel(
             it.copy(
                 coachId = coachId,
                 horariosDisponibles = nuevosHorariosDisponibles,
-                horariosSeleccionados = emptySet()
+                horariosSeleccionados = emptySet(),
+                errorMessage = null
             )
         }
     }
@@ -132,25 +162,46 @@ class FormJugadorViewModel(
 
     fun guardar(onSuccess: () -> Unit) {
         val state = _uiState.value
+        if (state.isGuardando) return
+
         val nombre = state.nombre.trim()
         val telefono = state.telefono.trim()
         val correo = state.correo.trim()
-        val valorDouble = state.valorMensual.toDoubleOrNull()
+        val fechaParsed = runCatching { LocalDate.parse(state.fechaInicioTexto.trim()) }.getOrNull()
+        val valorDouble = state.valorMensual.trim().replace(',', '.').toDoubleOrNull()
 
         if (nombre.isBlank()) {
             _uiState.update { it.copy(errorMessage = "El nombre es obligatorio") }
             return
         }
-        if (telefono.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "El teléfono es obligatorio") }
+        val digitosTelefono = telefono.count { it.isDigit() }
+        val formatoTelefonoValido = telefono.all { it.isDigit() || it in " +-()" }
+        if (telefono.isBlank() || digitosTelefono < 7 || !formatoTelefonoValido) {
+            _uiState.update {
+                it.copy(errorMessage = "El teléfono es obligatorio y debe contener al menos 7 dígitos válidos")
+            }
             return
         }
-        if (correo.isBlank() || !correo.contains("@")) {
-            _uiState.update { it.copy(errorMessage = "El correo electrónico es obligatorio y debe tener un formato válido") }
+        if (!IAgendaTenisRepository.esCorreoValido(correo)) {
+            _uiState.update {
+                it.copy(errorMessage = "El correo electrónico es obligatorio y debe tener un formato válido")
+            }
             return
         }
-        if (valorDouble == null || valorDouble <= 0) {
-            _uiState.update { it.copy(errorMessage = "El valor mensual debe ser un número válido mayor a 0") }
+        if (fechaParsed == null) {
+            _uiState.update {
+                it.copy(errorMessage = "La fecha de inicio debe tener el formato válido AAAA-MM-DD")
+            }
+            return
+        }
+        if (valorDouble == null || !valorDouble.isFinite() || valorDouble <= 0) {
+            _uiState.update {
+                it.copy(errorMessage = "El valor mensual debe ser un número válido mayor a 0")
+            }
+            return
+        }
+        if (state.coachId.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Debe seleccionar un coach responsable") }
             return
         }
 
@@ -161,16 +212,20 @@ class FormJugadorViewModel(
                 nombre = nombre,
                 telefono = telefono,
                 correo = correo,
-                fechaInicio = state.fechaInicio,
+                fechaInicio = fechaParsed,
                 valorMensual = valorDouble,
                 coachId = state.coachId,
                 horariosIds = state.horariosSeleccionados.toList()
             )
-            _uiState.update { it.copy(isGuardando = false) }
             result.onSuccess {
                 onSuccess()
             }.onFailure { error ->
-                _uiState.update { it.copy(errorMessage = error.message ?: "Error al guardar jugador") }
+                _uiState.update {
+                    it.copy(
+                        isGuardando = false,
+                        errorMessage = error.message ?: "Error al guardar jugador"
+                    )
+                }
             }
         }
     }

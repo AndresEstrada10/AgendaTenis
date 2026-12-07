@@ -38,7 +38,8 @@ fun AgendaCoachScreen(
     onNavigateToCrearHorario: () -> Unit,
     onNavigateToEditarHorario: (String) -> Unit,
     onNavigateToVerCanchas: () -> Unit,
-    onNavigateToGestionCoaches: () -> Unit = {}
+    onNavigateToGestionCoaches: () -> Unit = {},
+    onLimpiarError: () -> Unit = {}
 ) {
     if (uiState.horarioParaEliminar != null) {
         val h = uiState.horarioParaEliminar
@@ -100,6 +101,29 @@ fun AgendaCoachScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp)
         ) {
+            if (uiState.errorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onLimpiarError) {
+                            Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                }
+            }
+
             // Filtro por coach en caso de Coach Principal (Jorge Sanmartin)
             if (uiState.isCoachPrincipal) {
                 Row(
@@ -251,12 +275,15 @@ fun FormHorarioScreen(
     onDiaSemanaChange: (DiaSemana) -> Unit,
     onHoraInicioChange: (LocalTime) -> Unit,
     onHoraFinChange: (LocalTime) -> Unit,
+    onHoraInicioTextoChange: (String) -> Unit = { texto ->
+        runCatching { LocalTime.parse(texto.trim()) }.getOrNull()?.let(onHoraInicioChange)
+    },
+    onHoraFinTextoChange: (String) -> Unit = { texto ->
+        runCatching { LocalTime.parse(texto.trim()) }.getOrNull()?.let(onHoraFinChange)
+    },
     onGuardarClick: () -> Unit,
     onBack: () -> Unit
 ) {
-    var horaInicioStr by remember(uiState.horaInicio) { mutableStateOf(uiState.horaInicio.toString()) }
-    var horaFinStr by remember(uiState.horaFin) { mutableStateOf(uiState.horaFin.toString()) }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -362,31 +389,21 @@ fun FormHorarioScreen(
             }
 
             OutlinedTextField(
-                value = horaInicioStr,
-                onValueChange = {
-                    horaInicioStr = it
-                    try {
-                        val parsed = LocalTime.parse(it.trim())
-                        onHoraInicioChange(parsed)
-                    } catch (_: Exception) {}
-                },
+                value = uiState.horaInicioTexto,
+                onValueChange = onHoraInicioTextoChange,
                 label = { Text("Hora de Inicio (HH:MM) *") },
                 placeholder = { Text("08:00") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             )
 
             OutlinedTextField(
-                value = horaFinStr,
-                onValueChange = {
-                    horaFinStr = it
-                    try {
-                        val parsed = LocalTime.parse(it.trim())
-                        onHoraFinChange(parsed)
-                    } catch (_: Exception) {}
-                },
+                value = uiState.horaFinTexto,
+                onValueChange = onHoraFinTextoChange,
                 label = { Text("Hora de Fin (HH:MM) *") },
                 placeholder = { Text("09:30") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp)
             )
@@ -394,17 +411,7 @@ fun FormHorarioScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Button(
-                onClick = {
-                    try {
-                        val parsedInicio = LocalTime.parse(horaInicioStr.trim())
-                        val parsedFin = LocalTime.parse(horaFinStr.trim())
-                        onHoraInicioChange(parsedInicio)
-                        onHoraFinChange(parsedFin)
-                        onGuardarClick()
-                    } catch (e: Exception) {
-                        onGuardarClick()
-                    }
-                },
+                onClick = onGuardarClick,
                 enabled = !uiState.isGuardando,
                 modifier = Modifier
                     .fillMaxWidth()

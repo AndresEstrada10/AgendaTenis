@@ -22,7 +22,8 @@ data class JugadoresUiState(
     val coaches: List<Usuario> = emptyList(),
     val jugadoresItems: List<JugadorItemUi> = emptyList(),
     val isCoachPrincipal: Boolean = false,
-    val coachId: String = ""
+    val coachId: String = "",
+    val errorMessage: String? = null
 )
 
 class JugadoresViewModel(
@@ -32,6 +33,7 @@ class JugadoresViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _coachFiltroId = MutableStateFlow<String?>(null)
     private val _jugadorParaReasignar = MutableStateFlow<Jugador?>(null)
+    private val _errorMessage = MutableStateFlow<String?>(null)
     private var initialized = false
     private var defaultCoachId = "user_coach_1"
 
@@ -48,28 +50,48 @@ class JugadoresViewModel(
     private data class FilterState(
         val search: String,
         val coachFiltro: String?,
-        val reasignar: Jugador?
+        val reasignar: Jugador?,
+        val errorMessage: String?
     )
 
-    private val filterState = combine(_searchQuery, _coachFiltroId, _jugadorParaReasignar) { search, coachFiltro, reasignar ->
-        FilterState(search, coachFiltro, reasignar)
+    private data class DomainData(
+        val jugadores: List<Jugador>,
+        val usuarios: List<Usuario>,
+        val pagos: List<Pago>,
+        val horarios: List<Horario>,
+        val asignaciones: List<Asignacion>
+    )
+
+    private val filterState = combine(
+        _searchQuery,
+        _coachFiltroId,
+        _jugadorParaReasignar,
+        _errorMessage
+    ) { search, coachFiltro, reasignar, error ->
+        FilterState(search, coachFiltro, reasignar, error)
+    }
+
+    private val domainDataFlow = combine(
+        repository.jugadores,
+        repository.usuarios,
+        repository.pagos,
+        repository.horarios,
+        combine(repository.asignaciones, repository.configs) { asignaciones, _ -> asignaciones }
+    ) { jugadores, usuarios, pagos, horarios, asignaciones ->
+        DomainData(jugadores, usuarios, pagos, horarios, asignaciones)
     }
 
     val uiState: StateFlow<JugadoresUiState> = combine(
         repository.usuarioActual,
-        repository.jugadores,
-        repository.usuarios,
-        repository.pagos,
+        domainDataFlow,
         filterState
-    ) { user, jugadores, usuarios, _, filters ->
+    ) { user, domain, filters ->
         val isPrincipal = user?.esCoachPrincipal == true
         val currentCoachId = user?.id ?: defaultCoachId
-        val coachesList = usuarios.filter { it.rol == Rol.COACH }
+        val coachesList = domain.usuarios.filter { it.rol == Rol.COACH }
         val coachesMap = coachesList.associateBy { it.id }
-        val horarios = repository.horarios.value
-        val asignaciones = repository.asignaciones.value
 
-        val filtrados = jugadores
+        val filtrados = domain.jugadores
             .filter {
                 if (isPrincipal) {
                     if (filters.coachFiltro == null) true else it.coachId == filters.coachFiltro
@@ -87,8 +109,8 @@ class JugadoresViewModel(
 
         val items = filtrados.map { jugador ->
             val coach = coachesMap[jugador.coachId]
-            val jugadorAsignaciones = asignaciones.filter { it.jugadorId == jugador.id }
-            val jugadorHorarios = horarios.filter { h -> jugadorAsignaciones.any { it.horarioId == h.id } }
+            val jugadorAsignaciones = domain.asignaciones.filter { it.jugadorId == jugador.id }
+            val jugadorHorarios = domain.horarios.filter { h -> jugadorAsignaciones.any { it.horarioId == h.id } }
             val diasActivos = jugadorHorarios.map { it.diaSemana }.toSet()
             val horasTexto = jugadorHorarios.joinToString(", ") { "${it.horaInicio}-${it.horaFin}" }
             val calc = repository.calcularEstadoPago(jugador.id)
@@ -109,7 +131,8 @@ class JugadoresViewModel(
             coaches = coachesList,
             jugadoresItems = items,
             isCoachPrincipal = isPrincipal,
-            coachId = currentCoachId
+            coachId = currentCoachId,
+            errorMessage = filters.errorMessage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -127,12 +150,23 @@ class JugadoresViewModel(
 
     fun onSeleccionarJugadorParaReasignar(jugador: Jugador?) {
         _jugadorParaReasignar.value = jugador
+        _errorMessage.value = null
     }
 
     fun reasignarCoach(jugadorId: String, nuevoCoachId: String) {
         viewModelScope.launch {
-            repository.reasignarCoachAJugador(jugadorId, nuevoCoachId)
-            _jugadorParaReasignar.value = null
+            _errorMessage.value = null
+            val result = repository.reasignarCoachAJugador(jugadorId, nuevoCoachId)
+            result.onSuccess {
+                _jugadorParaReasignar.value = null
+            }.onFailure { error ->
+                _errorMessage.value = error.message ?: "Error al reasignar coach"
+                _jugadorParaReasignar.value = null
+            }
         }
+    }
+
+    fun limpiarError() {
+        _errorMessage.value = null
     }
 }

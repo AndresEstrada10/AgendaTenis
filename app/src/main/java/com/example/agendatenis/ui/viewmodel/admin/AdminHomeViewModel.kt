@@ -21,8 +21,9 @@ class AdminHomeViewModel(
         repository.usuarioActual,
         repository.usuarios,
         repository.jugadores,
-        repository.pagos
-    ) { user, _, _, _ ->
+        repository.pagos,
+        repository.configs
+    ) { user, _, _, _, _ ->
         val resumen = repository.obtenerResumenAdmin()
         AdminHomeUiState(
             usuarioActual = user,
