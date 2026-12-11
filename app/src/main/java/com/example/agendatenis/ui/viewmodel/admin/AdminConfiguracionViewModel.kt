@@ -54,7 +54,7 @@ class AdminConfiguracionViewModel(
         val current = uiState.value
         viewModelScope.launch {
             _errorMessage.value = null
-            repository.actualizarConfig(tema, current.recordarSesion, current.config.diasAnticipacion)
+            repository.actualizarConfig(tema, current.recordarSesion, current.config.diasAnticipacion, current.config.minutosAnticipacionSesion)
                 .onFailure { error ->
                     _errorMessage.value = error.message ?: "No se pudo actualizar el tema"
                 }
@@ -65,7 +65,7 @@ class AdminConfiguracionViewModel(
         val current = uiState.value
         viewModelScope.launch {
             _errorMessage.value = null
-            repository.actualizarConfig(current.tema, recordar, current.config.diasAnticipacion)
+            repository.actualizarConfig(current.tema, recordar, current.config.diasAnticipacion, current.config.minutosAnticipacionSesion)
                 .onFailure { error ->
                     _errorMessage.value = error.message ?: "No se pudo actualizar la configuración"
                 }

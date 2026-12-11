@@ -158,7 +158,8 @@ data class ConfigUsuario(
     val usuarioId: String,
     val tema: TemaApp = TemaApp.CLARO,
     val recordarSesion: Boolean = true,
-    val diasAnticipacion: Int = 3
+    val diasAnticipacion: Int = 3,
+    val minutosAnticipacionSesion: Int = 60
 )
 
 // Computed representations for UI

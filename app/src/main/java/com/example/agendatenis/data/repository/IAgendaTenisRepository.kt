@@ -44,7 +44,8 @@ interface IAgendaTenisRepository {
 
     // Configuración
     suspend fun obtenerConfigActual(): ConfigUsuario
-    suspend fun actualizarConfig(tema: TemaApp, recordarSesion: Boolean, diasAnticipacion: Int): Result<Unit>
+    suspend fun actualizarConfig(tema: TemaApp, recordarSesion: Boolean, diasAnticipacion: Int, minutosAnticipacionSesion: Int = 60): Result<Unit>
+    suspend fun sincronizarRecordatoriosSesion(): Result<Unit>
     suspend fun setBannerMensaje(mensaje: String?)
 
     // Cálculos de Negocio
