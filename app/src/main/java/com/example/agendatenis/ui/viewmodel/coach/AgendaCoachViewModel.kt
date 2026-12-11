@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 data class AgendaCoachUiState(
-    val coachSeleccionadoId: String = "",
+    val coachSeleccionadoId: String? = null,
     val diaFiltro: DiaSemana? = null,
     val horarioParaEliminar: Horario? = null,
     val coaches: List<Usuario> = emptyList(),
@@ -16,6 +16,7 @@ data class AgendaCoachUiState(
     val ciudadesMap: Map<String, Ciudad> = emptyMap(),
     val horariosAgrupados: Map<DiaSemana, List<Horario>> = emptyMap(),
     val jugadoresPorHorario: Map<String, List<Jugador>> = emptyMap(),
+    val sesionesProgramadas: List<SesionProgramadaItem> = emptyList(),
     val isCoachPrincipal: Boolean = false,
     val usuarioActual: Usuario? = null,
     val errorMessage: String? = null
@@ -25,7 +26,7 @@ class AgendaCoachViewModel(
     private val repository: IAgendaTenisRepository
 ) : ViewModel() {
 
-    private val _coachSeleccionadoId = MutableStateFlow("")
+    private val _coachSeleccionadoId = MutableStateFlow<String?>(null)
     private val _diaFiltro = MutableStateFlow<DiaSemana?>(null)
     private val _horarioParaEliminar = MutableStateFlow<Horario?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
@@ -33,13 +34,15 @@ class AgendaCoachViewModel(
 
     fun init(coachId: String) {
         if (!initialized) {
-            _coachSeleccionadoId.value = coachId
+            val user = repository.usuarioActual.value
+            val isPrincipal = user?.esCoachPrincipal == true
+            _coachSeleccionadoId.value = if (isPrincipal) null else coachId
             initialized = true
         }
     }
 
     private data class FilterState(
-        val coachId: String,
+        val coachId: String?,
         val dia: DiaSemana?,
         val horarioEliminar: Horario?,
         val errorMessage: String?
@@ -79,23 +82,36 @@ class AgendaCoachViewModel(
         filterState
     ) { user, domain, filters ->
         val isPrincipal = user?.esCoachPrincipal == true
-        val targetCoachId = filters.coachId.ifBlank { user?.id ?: "user_coach_1" }
-        val coachesList = domain.usuarios.filter { it.rol == Rol.COACH }
+        val targetCoachId: String? = if (isPrincipal) {
+            filters.coachId
+        } else {
+            user?.id ?: filters.coachId
+        }
+        val coachesList = domain.usuarios
+            .filter { it.rol == Rol.COACH }
+            .sortedWith(compareByDescending<Usuario> { it.id == user?.id }.thenBy { it.nombre })
         val canchasMap = domain.canchas.associateBy { it.id }
         val ciudadesMap = domain.ciudades.associateBy { it.id }
         val jugadoresMap = domain.jugadores.associateBy { it.id }
 
-        val jugadoresPorHorario = domain.asignaciones.groupBy(
-            keySelector = { it.horarioId },
-            valueTransform = { asig -> jugadoresMap[asig.jugadorId] }
-        ).mapValues { entry -> entry.value.filterNotNull().filter { it.estado == EstadoJugador.ACTIVO } }
+        val sesionesBase = repository.obtenerProximasSesionesParaCoach(targetCoachId)
+        val sesionesFiltradas = if (filters.dia != null) {
+            sesionesBase.filter { it.horario.diaSemana == filters.dia }
+        } else {
+            sesionesBase
+        }
 
-        val horariosFiltrados = domain.horarios
-            .filter { it.coachId == targetCoachId }
-            .let { list ->
-                val dia = filters.dia
-                if (dia != null) list.filter { it.diaSemana == dia } else list
+        val jugadoresPorHorario = domain.horarios.associate { h ->
+            val ids = buildSet {
+                h.jugadorId?.let { add(it) }
+                domain.asignaciones.filter { it.horarioId == h.id }.forEach { add(it.jugadorId) }
             }
+            h.id to ids.mapNotNull { jugadoresMap[it] }.filter { it.estado == EstadoJugador.ACTIVO }
+        }
+
+        val horariosFiltrados = sesionesFiltradas
+            .map { it.horario }
+            .distinctBy { it.id }
             .sortedWith(compareBy({ it.diaSemana.diaIso }, { it.horaInicio }))
 
         val agrupados = horariosFiltrados.groupBy { it.diaSemana }
@@ -109,6 +125,7 @@ class AgendaCoachViewModel(
             ciudadesMap = ciudadesMap,
             horariosAgrupados = agrupados,
             jugadoresPorHorario = jugadoresPorHorario,
+            sesionesProgramadas = sesionesFiltradas,
             isCoachPrincipal = isPrincipal,
             usuarioActual = user,
             errorMessage = filters.errorMessage
@@ -119,7 +136,7 @@ class AgendaCoachViewModel(
         initialValue = AgendaCoachUiState()
     )
 
-    fun onCoachFiltroChange(coachId: String) {
+    fun onCoachFiltroChange(coachId: String?) {
         _coachSeleccionadoId.value = coachId
     }
 
@@ -144,7 +161,7 @@ class AgendaCoachViewModel(
             _errorMessage.value = null
             val result = repository.eliminarHorario(horario.id)
             result.onFailure { error ->
-                _errorMessage.value = error.message ?: "Error al eliminar horario"
+                _errorMessage.value = error.message ?: "Error al cancelar la sesión"
             }
         }
     }

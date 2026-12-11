@@ -287,4 +287,152 @@ class BusinessRulesTest {
             assertTrue(rec.mensaje.contains("Cuota: $") || rec.mensaje.contains(String.format("%.2f", jugador.valorMensual)))
         }
     }
+
+    @Test
+    fun testRegistroYPersistenciaCoachPrincipalTrasCerrarSesion(): Unit = runBlocking {
+        val creado = repository.guardarCoachAdmin(
+            id = null,
+            nombre = "Carlos Principal",
+            correo = "carlos.principal@agendatenis.com",
+            contrasena = "password123",
+            estado = EstadoUsuario.ACTIVO,
+            esCoachPrincipal = true
+        ).getOrThrow()
+
+        assertEquals(Rol.COACH, creado.rol)
+        assertTrue(creado.esCoachPrincipal)
+
+        // Iniciar sesión, cerrar sesión y volver a iniciar sesión: persiste Coach Principal sin convertirse en ADMIN
+        val login1 = repository.iniciarSesion("carlos.principal@agendatenis.com", "password123").getOrThrow()
+        assertEquals(Rol.COACH, login1.rol)
+        assertTrue(login1.esCoachPrincipal)
+
+        repository.cerrarSesion()
+        assertNull(repository.usuarioActual.value)
+
+        val login2 = repository.iniciarSesion("carlos.principal@agendatenis.com", "password123").getOrThrow()
+        assertEquals(Rol.COACH, login2.rol)
+        assertTrue(login2.esCoachPrincipal)
+    }
+
+    @Test
+    fun testResumenCanchasPorCiudadSeActualizaAutomaticamente(): Unit = runBlocking {
+        val inicial = repository.obtenerCanchasPorCiudad()
+        assertEquals(2, inicial.first { it.ciudadNombre == "Manta" }.cantidadCanchas)
+        assertEquals(1, inicial.first { it.ciudadNombre == "Portoviejo" }.cantidadCanchas)
+
+        val nuevaCancha = repository.guardarCancha(null, "Cancha Nueva", "Sector Sur", "ciu_2").getOrThrow()
+        val trasAgregar = repository.obtenerCanchasPorCiudad()
+        assertEquals(2, trasAgregar.first { it.ciudadNombre == "Portoviejo" }.cantidadCanchas)
+
+        repository.eliminarCancha(nuevaCancha.id).getOrThrow()
+        val trasEliminar = repository.obtenerCanchasPorCiudad()
+        assertEquals(1, trasEliminar.first { it.ciudadNombre == "Portoviejo" }.cantidadCanchas)
+    }
+
+    @Test
+    fun testProgramacionSesionesPorJugadorYPermisosTresNiveles(): Unit = runBlocking {
+        // Coach normal (Mariana) NO puede programar sesiones para un jugador de Jorge (jug_1)
+        repository.iniciarSesion("mariana@agendatenis.com", "test_coach_pass").getOrThrow()
+        val intentoAjeno = repository.guardarSesionesJugador(
+            jugadorId = "jug_1",
+            canchaId = "can_1",
+            diasSemana = listOf(DiaSemana.MIERCOLES),
+            horaInicio = LocalTime.of(10, 0),
+            horaFin = LocalTime.of(11, 0),
+            notas = "Intento no permitido"
+        )
+        assertTrue(intentoAjeno.isFailure)
+
+        // Coach normal NO puede reasignar jugadores
+        val intentoReasignar = repository.reasignarCoachAJugador("jug_5", "user_coach_1")
+        assertTrue(intentoReasignar.isFailure)
+
+        // Coach normal SÍ puede programar múltiples días para su propio jugador (jug_5)
+        val okPropio = repository.guardarSesionesJugador(
+            jugadorId = "jug_5",
+            canchaId = "can_1",
+            diasSemana = listOf(DiaSemana.LUNES, DiaSemana.MIERCOLES),
+            horaInicio = LocalTime.of(18, 0),
+            horaFin = LocalTime.of(19, 30),
+            notas = "Saque y resto"
+        )
+        assertTrue(okPropio.isSuccess)
+        assertEquals(2, okPropio.getOrThrow().size)
+        val sesionesMariana = repository.obtenerProximasSesionesParaCoach("user_coach_2")
+        assertTrue(sesionesMariana.any { it.jugador.id == "jug_5" && it.horario.notas == "Saque y resto" })
+    }
+
+    @Test
+    fun testReasignacionTransfiereSesionesValidaConflictosYConservaHistorial(): Unit = runBlocking {
+        // Iniciar sesión como Coach Principal (Jorge)
+        repository.iniciarSesion("jorge@agendatenis.com", "test_coach_pass").getOrThrow()
+
+        // Programar una sesión para jug_5 (coach2) en el mismo horario que jug_1 (coach1, hor_1)
+        val hor1 = repository.horarios.value.first { it.id == "hor_1" }
+        repository.guardarSesionesJugador(
+            jugadorId = "jug_5",
+            canchaId = "can_2",
+            diasSemana = listOf(hor1.diaSemana),
+            horaInicio = hor1.horaInicio,
+            horaFin = hor1.horaFin,
+            notas = "Sesión en conflicto"
+        ).getOrThrow()
+
+        // Intentar reasignar jug_1 a coach2 debe FALLAR por conflicto de horario
+        val reasigConflicto = repository.reasignarCoachAJugador("jug_1", "user_coach_2")
+        assertTrue(reasigConflicto.isFailure)
+        assertTrue(reasigConflicto.exceptionOrNull()?.message?.contains("conflicto", ignoreCase = true) == true)
+        assertEquals("user_coach_1", repository.jugadores.value.first { it.id == "jug_1" }.coachId)
+
+        // Reasignar jug_2 (sin conflicto con coach2) debe trasladar su sesión a coach2 y retirarla de coach1
+        val historialAntes = repository.historialSesiones.value.size
+        val pagosAntes = repository.obtenerPagosPorJugador("jug_2").size
+        val reasigOk = repository.reasignarCoachAJugador("jug_2", "user_coach_2")
+        assertTrue(reasigOk.isSuccess)
+
+        assertEquals("user_coach_2", repository.jugadores.value.first { it.id == "jug_2" }.coachId)
+        assertTrue(repository.obtenerProximasSesionesParaCoach("user_coach_1").none { it.jugador.id == "jug_2" })
+        assertTrue(repository.obtenerProximasSesionesParaCoach("user_coach_2").any { it.jugador.id == "jug_2" })
+        assertTrue(repository.historialSesiones.value.size > historialAntes)
+        assertEquals(pagosAntes, repository.obtenerPagosPorJugador("jug_2").size)
+        // Sin asignaciones duplicadas
+        val asigsJ2 = repository.asignaciones.value.filter { it.jugadorId == "jug_2" }
+        assertEquals(asigsJ2.map { it.horarioId }.distinct().size, asigsJ2.size)
+    }
+
+    @Test
+    fun testEnviarRecordatorioPagoManualValidaPermisosEstadoCorreoYDuplicados(): Unit = runBlocking {
+        // Sin sesión -> rechazado
+        val sinSesion = repository.enviarRecordatorioPagoJugador("jug_1")
+        assertTrue(sinSesion.isFailure)
+
+        // Coach normal (Mariana) NO puede enviar recordatorio a jugador de Jorge (jug_1)
+        repository.iniciarSesion("mariana@agendatenis.com", "test_coach_pass").getOrThrow()
+        val ajeno = repository.enviarRecordatorioPagoJugador("jug_1")
+        assertTrue(ajeno.isFailure)
+        assertTrue(ajeno.exceptionOrNull()?.message?.contains("permisos", ignoreCase = true) == true)
+
+        // Coach normal SÍ puede enviar recordatorio a su propio jugador vencido (jug_5)
+        val okPropio = repository.enviarRecordatorioPagoJugador("jug_5")
+        assertTrue(okPropio.isSuccess)
+        assertTrue(okPropio.getOrThrow().contains("lucas.intriago@ejemplo.com"))
+
+        // Segundo envío inmediato al mismo jugador/periodo debe bloquearse por duplicado
+        val duplicado = repository.enviarRecordatorioPagoJugador("jug_5")
+        assertTrue(duplicado.isFailure)
+        assertTrue(duplicado.exceptionOrNull()?.message?.contains("ya se envió", ignoreCase = true) == true)
+
+        // Coach Principal (Jorge) intenta enviar a jugador AL_DIA (jug_3) -> bloqueado
+        repository.cerrarSesion()
+        repository.iniciarSesion("jorge@agendatenis.com", "test_coach_pass").getOrThrow()
+        val alDia = repository.enviarRecordatorioPagoJugador("jug_3")
+        assertTrue(alDia.isFailure)
+        assertTrue(alDia.exceptionOrNull()?.message?.contains("al día", ignoreCase = true) == true)
+
+        // Coach Principal envía a jugador próximo a vencer (jug_1) -> éxito
+        val proximoOk = repository.enviarRecordatorioPagoJugador("jug_1")
+        assertTrue(proximoOk.isSuccess)
+        assertTrue(proximoOk.getOrThrow().contains("angel.veliz@ejemplo.com"))
+    }
 }

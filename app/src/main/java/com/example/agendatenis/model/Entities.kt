@@ -2,6 +2,9 @@ package com.example.agendatenis.model
 
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
+
+val ZONA_GUAYAQUIL: ZoneId = ZoneId.of("America/Guayaquil")
 
 enum class Rol {
     ADMIN,
@@ -16,6 +19,18 @@ enum class EstadoUsuario {
 enum class EstadoJugador {
     ACTIVO,
     INACTIVO
+}
+
+enum class EstadoHorario {
+    ACTIVA,
+    CANCELADA
+}
+
+enum class MotivoHistorialSesion {
+    REASIGNACION_COACH,
+    CANCELADA,
+    MODIFICADA,
+    COMPLETADA
 }
 
 enum class TemaApp {
@@ -37,6 +52,11 @@ enum class DiaSemana(val abrev: String, val nombreCompleto: String, val diaIso: 
             return entries.firstOrNull { it.diaIso == dayOfWeek } ?: LUNES
         }
     }
+
+    fun proximaFechaDesde(referencia: LocalDate = LocalDate.now(ZONA_GUAYAQUIL)): LocalDate {
+        val diff = (diaIso - referencia.dayOfWeek.value + 7) % 7
+        return referencia.plusDays(diff.toLong())
+    }
 }
 
 enum class EstadoPago {
@@ -51,11 +71,19 @@ data class Usuario(
     val correo: String,
     val contrasena: String,
     val rol: Rol,
-    val estado: EstadoUsuario = EstadoUsuario.ACTIVO
+    val estado: EstadoUsuario = EstadoUsuario.ACTIVO,
+    val esCoachPrincipal: Boolean = false
 )
 
-val Usuario.esCoachPrincipal: Boolean
-    get() = rol == Rol.COACH && (id == "user_coach_1" || nombre.contains("Jorge", ignoreCase = true))
+val Usuario.esCoachPrincipalActivo: Boolean
+    get() = rol == Rol.COACH && estado == EstadoUsuario.ACTIVO && esCoachPrincipal
+
+val Usuario.etiquetaRol: String
+    get() = when {
+        rol == Rol.ADMIN -> "Administrador"
+        esCoachPrincipal -> "Coach Principal"
+        else -> "Coach"
+    }
 
 data class Ciudad(
     val id: String,
@@ -67,6 +95,12 @@ data class Cancha(
     val nombre: String,
     val referencia: String? = null,
     val ciudadId: String
+)
+
+data class CanchasPorCiudadResumen(
+    val ciudadId: String,
+    val ciudadNombre: String,
+    val cantidadCanchas: Int
 )
 
 data class Jugador(
@@ -86,13 +120,30 @@ data class Horario(
     val canchaId: String,
     val diaSemana: DiaSemana,
     val horaInicio: LocalTime,
-    val horaFin: LocalTime
+    val horaFin: LocalTime,
+    val jugadorId: String? = null,
+    val estado: EstadoHorario = EstadoHorario.ACTIVA,
+    val notas: String? = null
 )
 
 data class Asignacion(
     val id: String,
     val jugadorId: String,
     val horarioId: String
+)
+
+data class HistorialSesion(
+    val id: String,
+    val horarioId: String?,
+    val jugadorId: String,
+    val coachId: String,
+    val canchaId: String?,
+    val diaSemana: DiaSemana,
+    val horaInicio: LocalTime,
+    val horaFin: LocalTime,
+    val motivo: MotivoHistorialSesion,
+    val detalle: String? = null,
+    val registradoEn: String = ""
 )
 
 data class Pago(
@@ -127,7 +178,19 @@ data class ClaseHoyItem(
     val horaInicio: LocalTime,
     val horaFin: LocalTime,
     val canchaNombre: String,
-    val ciudadNombre: String
+    val ciudadNombre: String,
+    val canchaReferencia: String? = null,
+    val notas: String? = null
+)
+
+data class SesionProgramadaItem(
+    val horario: Horario,
+    val jugador: Jugador,
+    val coachNombre: String,
+    val canchaNombre: String,
+    val canchaReferencia: String? = null,
+    val ciudadNombre: String,
+    val proximaFecha: LocalDate
 )
 
 data class RecordatorioItem(

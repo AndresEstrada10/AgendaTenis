@@ -16,11 +16,12 @@ data class FormJugadorUiState(
     val nombre: String = "",
     val telefono: String = "",
     val correo: String = "",
-    val fechaInicio: LocalDate = LocalDate.now(),
-    val fechaInicioTexto: String = LocalDate.now().toString(),
+    val fechaInicio: LocalDate = LocalDate.now(ZONA_GUAYAQUIL),
+    val fechaInicioTexto: String = LocalDate.now(ZONA_GUAYAQUIL).toString(),
     val valorMensual: String = "50.0",
     val coachId: String = "",
     val horariosSeleccionados: Set<String> = emptySet(),
+    val sesionesActuales: List<Horario> = emptyList(),
     val coaches: List<Usuario> = emptyList(),
     val horariosDisponibles: List<Horario> = emptyList(),
     val canchasMap: Map<String, Cancha> = emptyMap(),
@@ -37,26 +38,28 @@ class FormJugadorViewModel(
     private val _uiState = MutableStateFlow(FormJugadorUiState())
     val uiState: StateFlow<FormJugadorUiState> = _uiState.asStateFlow()
     private var initialized = false
+    private var horariosModificadosManualmente = false
 
     fun init(coachId: String, jugadorId: String?) {
         if (!initialized) {
-            val coachesList = repository.usuarios.value.filter { it.rol == Rol.COACH }
+            val allCoaches = repository.usuarios.value.filter { it.rol == Rol.COACH }
             val canchasMap = repository.canchas.value.associateBy { it.id }
             val ciudadesMap = repository.ciudades.value.associateBy { it.id }
 
             var nombre = ""
             var telefono = ""
             var correo = ""
-            var fechaInicio = LocalDate.now()
+            var fechaInicio = LocalDate.now(ZONA_GUAYAQUIL)
             var valorMensual = "50.0"
-            var targetCoachId = if (coachesList.any { it.id == coachId }) {
+            var targetCoachId = if (allCoaches.any { it.id == coachId && it.estado == EstadoUsuario.ACTIVO }) {
                 coachId
             } else {
-                coachesList.firstOrNull { it.estado == EstadoUsuario.ACTIVO }?.id
-                    ?: coachesList.firstOrNull()?.id
+                allCoaches.firstOrNull { it.estado == EstadoUsuario.ACTIVO }?.id
+                    ?: allCoaches.firstOrNull()?.id
                     ?: ""
             }
             var horariosSel = emptySet<String>()
+            var sesionesActuales = emptyList<Horario>()
             var errorInit: String? = null
 
             if (jugadorId != null) {
@@ -68,16 +71,26 @@ class FormJugadorViewModel(
                     fechaInicio = j.fechaInicio
                     valorMensual = j.valorMensual.toString()
                     targetCoachId = j.coachId
-                    horariosSel = repository.asignaciones.value
+                    val asigIds = repository.asignaciones.value
                         .filter { it.jugadorId == jugadorId }
                         .map { it.horarioId }
                         .toSet()
+                    sesionesActuales = repository.horarios.value
+                        .filter { it.estado == EstadoHorario.ACTIVA && (it.jugadorId == jugadorId || it.id in asigIds) }
+                        .sortedWith(compareBy({ it.diaSemana.diaIso }, { it.horaInicio }))
+                    horariosSel = sesionesActuales.map { it.id }.toSet()
                 } else {
                     errorInit = "No se encontró el jugador solicitado"
                 }
             }
 
-            val horariosDisponibles = repository.horarios.value.filter { it.coachId == targetCoachId }
+            val coachesDisponibles = allCoaches.filter {
+                it.estado == EstadoUsuario.ACTIVO || it.id == targetCoachId
+            }.sortedBy { it.nombre }
+
+            val horariosDisponibles = repository.horarios.value.filter {
+                it.coachId == targetCoachId && it.estado == EstadoHorario.ACTIVA
+            }
 
             _uiState.value = FormJugadorUiState(
                 jugadorId = jugadorId,
@@ -89,7 +102,8 @@ class FormJugadorViewModel(
                 valorMensual = valorMensual,
                 coachId = targetCoachId,
                 horariosSeleccionados = horariosSel,
-                coaches = coachesList,
+                sesionesActuales = sesionesActuales,
+                coaches = coachesDisponibles,
                 horariosDisponibles = horariosDisponibles,
                 canchasMap = canchasMap,
                 ciudadesMap = ciudadesMap,
@@ -138,18 +152,20 @@ class FormJugadorViewModel(
     }
 
     fun onCoachIdChange(coachId: String) {
-        val nuevosHorariosDisponibles = repository.horarios.value.filter { it.coachId == coachId }
+        val nuevosHorariosDisponibles = repository.horarios.value.filter {
+            it.coachId == coachId && it.estado == EstadoHorario.ACTIVA
+        }
         _uiState.update {
             it.copy(
                 coachId = coachId,
                 horariosDisponibles = nuevosHorariosDisponibles,
-                horariosSeleccionados = emptySet(),
                 errorMessage = null
             )
         }
     }
 
     fun toggleHorario(horarioId: String) {
+        horariosModificadosManualmente = true
         _uiState.update { state ->
             val set = if (state.horariosSeleccionados.contains(horarioId)) {
                 state.horariosSeleccionados - horarioId
@@ -215,7 +231,8 @@ class FormJugadorViewModel(
                 fechaInicio = fechaParsed,
                 valorMensual = valorDouble,
                 coachId = state.coachId,
-                horariosIds = state.horariosSeleccionados.toList()
+                horariosIds = if (horariosModificadosManualmente) state.horariosSeleccionados.toList() else emptyList(),
+                actualizarAsignaciones = horariosModificadosManualmente
             )
             result.onSuccess {
                 onSuccess()

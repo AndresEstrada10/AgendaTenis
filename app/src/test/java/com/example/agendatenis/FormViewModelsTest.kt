@@ -150,11 +150,14 @@ class FormViewModelsTest {
 
         vm.onContrasenaChange("coachPass1")
         vm.onEstadoChange(EstadoUsuario.ACTIVO)
+        vm.onEsCoachPrincipalChange(true)
         val created = CompletableDeferred<Unit>()
         vm.guardar { created.complete(Unit) }
         withTimeout(3000) { created.await() }
 
-        assertTrue(repository.usuarios.value.any { it.correo == "pedro@agendatenis.com" && it.nombre == "Pedro Tenis" })
+        assertTrue(repository.usuarios.value.any {
+            it.correo == "pedro@agendatenis.com" && it.nombre == "Pedro Tenis" && it.esCoachPrincipal
+        })
     }
 
     @Test
@@ -185,7 +188,7 @@ class FormViewModelsTest {
     @Test
     fun testFormHorarioViewModelValidacionesYSolapamiento(): Unit = runBlocking {
         val vm = FormHorarioViewModel(repository)
-        vm.init("user_coach_1", null)
+        vm.init("user_coach_1", null, "jug_4")
 
         vm.onHoraInicioTextoChange("99:00")
         vm.guardar {}
@@ -199,12 +202,16 @@ class FormViewModelsTest {
 
         vm.onHoraInicioTextoChange("16:00")
         vm.onHoraFinTextoChange("17:30")
+        vm.onNotasChange("Entrenamiento de revés")
         val saved = CompletableDeferred<Unit>()
         vm.guardar { saved.complete(Unit) }
         withTimeout(3000) { saved.await() }
 
         assertTrue(repository.horarios.value.any {
-            it.coachId == "user_coach_1" && it.diaSemana == DiaSemana.SABADO
+            it.coachId == "user_coach_1" &&
+                it.jugadorId == "jug_4" &&
+                it.diaSemana == DiaSemana.SABADO &&
+                it.notas == "Entrenamiento de revés"
         })
     }
 

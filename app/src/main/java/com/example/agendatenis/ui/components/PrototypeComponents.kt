@@ -1,10 +1,6 @@
 package com.example.agendatenis.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,7 +38,7 @@ fun AvatarConIniciales(
         .take(2)
         .map { it.first().uppercaseChar() }
         .joinToString("")
-        .ifEmpty { "J" }
+        .ifEmpty { "A" }
 
     Box(
         modifier = modifier
@@ -63,6 +58,30 @@ fun AvatarConIniciales(
 }
 
 /**
+ * Badge compacto para roles o estados
+ */
+@Composable
+fun EtiquetaBadge(
+    texto: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = containerColor,
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Text(
+            text = texto,
+            color = contentColor,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+/**
  * Fila con los días L M X J V S D resaltados según actividad
  */
 @Composable
@@ -70,11 +89,11 @@ fun DiasSemanaResaltados(
     diasActivos: Set<DiaSemana>,
     modifier: Modifier = Modifier,
     onDiaClick: ((DiaSemana) -> Unit)? = null,
-    itemSize: Dp = 32.dp
+    itemSize: Dp = 28.dp
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         DiaSemana.entries.forEach { dia ->
@@ -90,80 +109,21 @@ fun DiasSemanaResaltados(
                     .size(itemSize)
                     .clip(CircleShape)
                     .background(
-                        if (estaActivo) TennisGreenLight else MaterialTheme.colorScheme.surfaceVariant
+                        if (estaActivo) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant
                     )
                     .then(clickableModifier),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = dia.abrev,
-                    style = MaterialTheme.typography.bodySmall.copy(
+                    style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = if (estaActivo) FontWeight.Bold else FontWeight.Normal,
-                        color = if (estaActivo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (estaActivo) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     textAlign = TextAlign.Center
                 )
-            }
-        }
-    }
-}
-
-/**
- * Tarjeta amarilla destacada para "Registrar pago"
- */
-@Composable
-fun TarjetaRegistrarPago(
-    jugadorNombre: String,
-    montoPlan: Double?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = TennisYellowAction
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(16.dp)
-                .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Registrar pago",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = TennisOnYellow
-                    )
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (montoPlan != null) "$jugadorNombre - Cuota sugerida: $${String.format("%.2f", montoPlan)}" else jugadorNombre,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = TennisOnYellow.copy(alpha = 0.85f)
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            FilledTonalButton(
-                onClick = onClick,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = TennisOnYellow,
-                    contentColor = TennisYellowAction
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-            ) {
-                Text(text = "Cobrar", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -179,18 +139,16 @@ fun BannerPagoRegistrado(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = TennisGreenLight
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -198,7 +156,7 @@ fun BannerPagoRegistrado(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
@@ -238,7 +196,7 @@ fun CampanaConContador(
                 imageVector = Icons.Default.Notifications,
                 contentDescription = "Recordatorios",
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(25.dp)
             )
             if (contador > 0) {
                 Box(
@@ -296,10 +254,10 @@ fun BuscadorLista(
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
         )
     )
 }
@@ -319,7 +277,7 @@ fun ConfirmacionDialog(
     AlertDialog(
         onDismissRequest = onCancelar,
         title = {
-            Text(text = titulo, style = MaterialTheme.typography.titleLarge)
+            Text(text = titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         },
         text = {
             Text(text = mensaje, style = MaterialTheme.typography.bodyMedium)
@@ -363,7 +321,7 @@ fun RecordatoriosDialog(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Recordatorios de Pago", style = MaterialTheme.typography.titleLarge)
+                Text("Recordatorios de Pago", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -385,23 +343,27 @@ fun RecordatoriosDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 350.dp)
-                        .verticalScroll(rememberScrollState())
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     recordatorios.forEach { item ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp)
                                 .clickable {
                                     onDismiss()
                                     onRecordatorioClick(item.jugadorId)
                                 },
                             colors = CardDefaults.cardColors(
-                                containerColor = if (item.esVencido) TennisRedContainer else TennisYellowActionContainer
+                                containerColor = if (item.esVencido) MaterialTheme.colorScheme.errorContainer
+                                else MaterialTheme.colorScheme.secondaryContainer
                             ),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
+                            val titleColor = if (item.esVencido) MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer
+
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -411,13 +373,13 @@ fun RecordatoriosDialog(
                                     Text(
                                         text = item.jugadorNombre,
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (item.esVencido) TennisRedDestructive else TennisOnYellow
+                                        color = titleColor
                                     )
                                     Text(
                                         text = if (item.esVencido) "VENCIDO" else if (item.esMismoDia) "VENCE HOY" else "PRÓXIMO",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontWeight = FontWeight.Bold,
-                                            color = if (item.esVencido) TennisRedDestructive else TennisOnYellow
+                                            color = titleColor
                                         )
                                     )
                                 }
@@ -425,7 +387,7 @@ fun RecordatoriosDialog(
                                 Text(
                                     text = item.mensaje,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (item.esVencido) TennisRedDestructive else TennisOnYellow
+                                    color = titleColor.copy(alpha = 0.9f)
                                 )
                             }
                         }

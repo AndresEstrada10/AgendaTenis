@@ -28,11 +28,16 @@ object Routes {
     fun formPago(jugadorId: String, pagoId: String? = null) =
         if (pagoId != null) "form_pago/$jugadorId?pagoId=$pagoId" else "form_pago/$jugadorId"
 
-    const val FORM_HORARIO = "form_horario?coachId={coachId}&horarioId={horarioId}"
-    fun formHorario(coachId: String? = null, horarioId: String? = null): String {
+    const val FORM_HORARIO = "form_horario?coachId={coachId}&horarioId={horarioId}&jugadorId={jugadorId}"
+    fun formHorario(
+        coachId: String? = null,
+        horarioId: String? = null,
+        jugadorId: String? = null
+    ): String {
         val params = mutableListOf<String>()
         if (!coachId.isNullOrBlank()) params.add("coachId=$coachId")
         if (!horarioId.isNullOrBlank()) params.add("horarioId=$horarioId")
+        if (!jugadorId.isNullOrBlank()) params.add("jugadorId=$jugadorId")
         return if (params.isEmpty()) "form_horario" else "form_horario?" + params.joinToString("&")
     }
 
@@ -48,41 +53,18 @@ object Routes {
         if (coachId != null) "admin_form_coach?coachId=$coachId" else "admin_form_coach"
 }
 
-sealed interface Screen {
-    data object Splash : Screen
-    data object Login : Screen
-    data object Registro : Screen
-
-    // Coach container & sub-destinations
-    data class CoachMain(val tab: CoachTab = CoachTab.INICIO) : Screen
-    data class DetalleJugador(val jugadorId: String, val backScreen: Screen) : Screen
-    data class FormJugador(val jugadorId: String? = null, val backScreen: Screen) : Screen
-    data class FormPago(val jugadorId: String, val pagoId: String? = null, val backScreen: Screen) : Screen
-    data class FormHorario(val horarioId: String? = null, val coachId: String? = null, val backScreen: Screen) : Screen
-    data class CanchasCoachView(val backScreen: Screen) : Screen
-
-    // Coach Principal (Jorge): Visualización y administración de coaches, horarios y jugadores designados
-    data class GestionCoachesPrincipal(val backScreen: Screen) : Screen
-
-    // Admin container & sub-destinations
-    data class AdminMain(val tab: AdminTab = AdminTab.INICIO) : Screen
-    data class AdminFormCoach(val coachId: String? = null, val backScreen: Screen) : Screen
-    data class AdminFormCiudad(val ciudadId: String? = null, val backScreen: Screen) : Screen
-    data class AdminFormCancha(val canchaId: String? = null, val ciudadId: String? = null, val backScreen: Screen) : Screen
-}
-
 enum class CoachTab(val label: String, val icon: ImageVector) {
     INICIO("Inicio", Icons.Default.Home),
-    COACHES("Coaches", Icons.Default.SupervisorAccount),
-    JUGADORES("Jugadores", Icons.Default.Person),
-    AGENDA("Agenda", Icons.Default.DateRange),
+    COACHES("Equipo", Icons.Default.SupervisorAccount),
+    JUGADORES("Jugadores", Icons.Default.People),
+    AGENDA("Agenda", Icons.Default.CalendarMonth),
     AJUSTES("Ajustes", Icons.Default.Settings)
 }
 
 enum class AdminTab(val label: String, val icon: ImageVector) {
     INICIO("Inicio", Icons.Default.Home),
-    COACHES("Coaches", Icons.Default.AccountBox),
-    JUGADORES("Jugadores", Icons.Default.Person),
+    COACHES("Coaches", Icons.Default.SupervisorAccount),
+    JUGADORES("Jugadores", Icons.Default.People),
     CATALOGOS("Catálogos", Icons.Default.Place),
     AJUSTES("Ajustes", Icons.Default.Settings)
 }

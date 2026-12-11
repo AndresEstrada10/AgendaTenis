@@ -47,6 +47,7 @@ data class SupabaseErrorDto(
     val message: String? = null,
     val msg: String? = null,
     val error: String? = null,
+    @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_description") val errorDescription: String? = null,
     val details: String? = null,
     val hint: String? = null,
@@ -57,6 +58,46 @@ data class SupabaseErrorDto(
             .firstOrNull { it.isNotBlank() }
     }
 }
+
+// --- Edge Function DTOs (gestionar-coach) ---
+
+@Serializable
+data class GestionarCoachRequestDto(
+    val accion: String,
+    @SerialName("usuario_id") val usuarioId: String? = null,
+    val nombre: String,
+    val correo: String,
+    val contrasena: String? = null,
+    val estado: String = "ACTIVO",
+    @SerialName("es_coach_principal") val esCoachPrincipal: Boolean = false
+)
+
+@Serializable
+data class GestionarCoachResponseDto(
+    val usuario: UsuarioDto? = null,
+    val error: String? = null
+)
+
+// --- Edge Function DTOs (enviar-recordatorios manual) ---
+
+@Serializable
+data class EnviarRecordatorioRequestDto(
+    val origen: String = "manual_app",
+    @SerialName("jugador_id") val jugadorId: String
+)
+
+@Serializable
+data class EnviarRecordatorioResponseDto(
+    val status: String? = null,
+    val enviado: Boolean = false,
+    @SerialName("jugador_id") val jugadorId: String? = null,
+    val correo: String? = null,
+    val tipo: String? = null,
+    @SerialName("ciclo_fecha_pago") val cicloFechaPago: String? = null,
+    @SerialName("proveedor_id") val proveedorId: String? = null,
+    val mensaje: String? = null,
+    val error: String? = null
+)
 
 // --- PostgREST Table DTOs ---
 
@@ -75,7 +116,8 @@ data class UsuarioDto(
 data class UsuarioUpdateDto(
     val nombre: String,
     val correo: String,
-    val estado: String
+    val estado: String,
+    @SerialName("es_coach_principal") val esCoachPrincipal: Boolean = false
 )
 
 @Serializable
@@ -111,7 +153,10 @@ data class HorarioDto(
     @SerialName("cancha_id") val canchaId: String,
     @SerialName("dia_semana") val diaSemana: String,
     @SerialName("hora_inicio") val horaInicio: String,
-    @SerialName("hora_fin") val horaFin: String
+    @SerialName("hora_fin") val horaFin: String,
+    @SerialName("jugador_id") val jugadorId: String? = null,
+    val estado: String = "ACTIVA",
+    val notas: String? = null
 )
 
 @Serializable
@@ -119,6 +164,21 @@ data class AsignacionDto(
     val id: String,
     @SerialName("jugador_id") val jugadorId: String,
     @SerialName("horario_id") val horarioId: String
+)
+
+@Serializable
+data class HistorialSesionDto(
+    val id: String,
+    @SerialName("horario_id") val horarioId: String? = null,
+    @SerialName("jugador_id") val jugadorId: String,
+    @SerialName("coach_id") val coachId: String,
+    @SerialName("cancha_id") val canchaId: String? = null,
+    @SerialName("dia_semana") val diaSemana: String,
+    @SerialName("hora_inicio") val horaInicio: String,
+    @SerialName("hora_fin") val horaFin: String,
+    val motivo: String,
+    val detalle: String? = null,
+    @SerialName("registrado_en") val registradoEn: String? = null
 )
 
 @Serializable
@@ -142,14 +202,18 @@ data class ConfiguracionDto(
 
 private val PG_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
-fun UsuarioDto.toDomain(): Usuario = Usuario(
-    id = id,
-    nombre = nombre,
-    correo = correo,
-    contrasena = "",
-    rol = runCatching { Rol.valueOf(rol.uppercase()) }.getOrDefault(Rol.COACH),
-    estado = runCatching { EstadoUsuario.valueOf(estado.uppercase()) }.getOrDefault(EstadoUsuario.ACTIVO)
-)
+fun UsuarioDto.toDomain(): Usuario {
+    val mappedRol = runCatching { Rol.valueOf(rol.uppercase()) }.getOrDefault(Rol.COACH)
+    return Usuario(
+        id = id,
+        nombre = nombre,
+        correo = correo,
+        contrasena = "",
+        rol = mappedRol,
+        estado = runCatching { EstadoUsuario.valueOf(estado.uppercase()) }.getOrDefault(EstadoUsuario.ACTIVO),
+        esCoachPrincipal = mappedRol == Rol.COACH && esCoachPrincipal
+    )
+}
 
 fun CiudadDto.toDomain(): Ciudad = Ciudad(id = id, nombre = nombre)
 fun Ciudad.toDto(): CiudadDto = CiudadDto(id = id, nombre = nombre)
@@ -195,7 +259,10 @@ fun HorarioDto.toDomain(): Horario = Horario(
     canchaId = canchaId,
     diaSemana = runCatching { DiaSemana.valueOf(diaSemana.uppercase()) }.getOrDefault(DiaSemana.LUNES),
     horaInicio = LocalTime.parse(horaInicio.take(5)),
-    horaFin = LocalTime.parse(horaFin.take(5))
+    horaFin = LocalTime.parse(horaFin.take(5)),
+    jugadorId = jugadorId,
+    estado = runCatching { EstadoHorario.valueOf(estado.uppercase()) }.getOrDefault(EstadoHorario.ACTIVA),
+    notas = notas
 )
 
 fun Horario.toDto(): HorarioDto = HorarioDto(
@@ -204,7 +271,10 @@ fun Horario.toDto(): HorarioDto = HorarioDto(
     canchaId = canchaId,
     diaSemana = diaSemana.name,
     horaInicio = horaInicio.format(PG_TIME_FORMATTER),
-    horaFin = horaFin.format(PG_TIME_FORMATTER)
+    horaFin = horaFin.format(PG_TIME_FORMATTER),
+    jugadorId = jugadorId,
+    estado = estado.name,
+    notas = notas
 )
 
 fun AsignacionDto.toDomain(): Asignacion = Asignacion(
@@ -217,6 +287,34 @@ fun Asignacion.toDto(): AsignacionDto = AsignacionDto(
     id = id,
     jugadorId = jugadorId,
     horarioId = horarioId
+)
+
+fun HistorialSesionDto.toDomain(): HistorialSesion = HistorialSesion(
+    id = id,
+    horarioId = horarioId,
+    jugadorId = jugadorId,
+    coachId = coachId,
+    canchaId = canchaId,
+    diaSemana = runCatching { DiaSemana.valueOf(diaSemana.uppercase()) }.getOrDefault(DiaSemana.LUNES),
+    horaInicio = LocalTime.parse(horaInicio.take(5)),
+    horaFin = LocalTime.parse(horaFin.take(5)),
+    motivo = runCatching { MotivoHistorialSesion.valueOf(motivo.uppercase()) }
+        .getOrDefault(MotivoHistorialSesion.MODIFICADA),
+    detalle = detalle,
+    registradoEn = registradoEn.orEmpty()
+)
+
+fun HistorialSesion.toDto(): HistorialSesionDto = HistorialSesionDto(
+    id = id,
+    horarioId = horarioId,
+    jugadorId = jugadorId,
+    coachId = coachId,
+    canchaId = canchaId,
+    diaSemana = diaSemana.name,
+    horaInicio = horaInicio.format(PG_TIME_FORMATTER),
+    horaFin = horaFin.format(PG_TIME_FORMATTER),
+    motivo = motivo.name,
+    detalle = detalle
 )
 
 fun PagoDto.toDomain(): Pago = Pago(

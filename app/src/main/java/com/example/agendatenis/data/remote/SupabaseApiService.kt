@@ -36,6 +36,20 @@ interface SupabaseAuthApi {
 
 interface SupabaseRestApi {
 
+    // --- Edge Functions Administrativas (requiere JWT de ADMIN) ---
+    @POST("functions/v1/gestionar-coach")
+    suspend fun gestionarCoach(
+        @Header("Authorization") bearerToken: String,
+        @Body body: GestionarCoachRequestDto
+    ): Response<GestionarCoachResponseDto>
+
+    // --- Edge Function Recordatorios de Pago (envío manual autenticado) ---
+    @POST("functions/v1/enviar-recordatorios")
+    suspend fun enviarRecordatorioPago(
+        @Header("Authorization") bearerToken: String,
+        @Body body: EnviarRecordatorioRequestDto
+    ): Response<EnviarRecordatorioResponseDto>
+
     // --- Usuarios ---
     @GET("rest/v1/usuarios")
     suspend fun getUsuarios(
@@ -228,6 +242,21 @@ interface SupabaseRestApi {
         @Header("Authorization") bearerToken: String,
         @Query("id") idFilter: String
     ): Response<Unit>
+
+    // --- Historial de Sesiones ---
+    @GET("rest/v1/historial_sesiones")
+    suspend fun getHistorialSesiones(
+        @Header("Authorization") bearerToken: String,
+        @Query("select") select: String = "*",
+        @Query("order") order: String = "registrado_en.desc"
+    ): Response<List<HistorialSesionDto>>
+
+    @POST("rest/v1/historial_sesiones")
+    suspend fun insertHistorialSesion(
+        @Header("Authorization") bearerToken: String,
+        @Body body: HistorialSesionDto,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): Response<List<HistorialSesionDto>>
 
     // --- Configuraciones ---
     @GET("rest/v1/configuraciones")

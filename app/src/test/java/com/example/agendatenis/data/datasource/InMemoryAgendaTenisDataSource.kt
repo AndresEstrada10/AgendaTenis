@@ -35,6 +35,9 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
     private val _asignaciones = MutableStateFlow<List<Asignacion>>(emptyList())
     override val asignaciones: StateFlow<List<Asignacion>> = _asignaciones.asStateFlow()
 
+    private val _historialSesiones = MutableStateFlow<List<HistorialSesion>>(emptyList())
+    override val historialSesiones: StateFlow<List<HistorialSesion>> = _historialSesiones.asStateFlow()
+
     private val _pagos = MutableStateFlow<List<Pago>>(emptyList())
     override val pagos: StateFlow<List<Pago>> = _pagos.asStateFlow()
 
@@ -52,7 +55,7 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
     }
 
     private fun seedInitialData() {
-        val today = LocalDate.now()
+        val today = LocalDate.now(ZONA_GUAYAQUIL)
 
         val admin = Usuario(
             id = "user_admin_1",
@@ -60,7 +63,8 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
             correo = "andres@agendatenis.com",
             contrasena = "test_admin_pass",
             rol = Rol.ADMIN,
-            estado = EstadoUsuario.ACTIVO
+            estado = EstadoUsuario.ACTIVO,
+            esCoachPrincipal = false
         )
         val coach1 = Usuario(
             id = "user_coach_1",
@@ -68,7 +72,8 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
             correo = "jorge@agendatenis.com",
             contrasena = "test_coach_pass",
             rol = Rol.COACH,
-            estado = EstadoUsuario.ACTIVO
+            estado = EstadoUsuario.ACTIVO,
+            esCoachPrincipal = true
         )
         val coach2 = Usuario(
             id = "user_coach_2",
@@ -76,7 +81,8 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
             correo = "mariana@agendatenis.com",
             contrasena = "test_coach_pass",
             rol = Rol.COACH,
-            estado = EstadoUsuario.ACTIVO
+            estado = EstadoUsuario.ACTIVO,
+            esCoachPrincipal = false
         )
         _usuarios.value = listOf(admin, coach1, coach2)
 
@@ -160,9 +166,9 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
         val diaHoy = DiaSemana.fromIso(today.dayOfWeek.value)
         val diaManana = DiaSemana.fromIso(today.plusDays(1).dayOfWeek.value)
 
-        val h1 = Horario(id = "hor_1", coachId = coach1.id, canchaId = cancha1.id, diaSemana = diaHoy, horaInicio = LocalTime.of(8, 0), horaFin = LocalTime.of(9, 30))
-        val h2 = Horario(id = "hor_2", coachId = coach1.id, canchaId = cancha1.id, diaSemana = diaHoy, horaInicio = LocalTime.of(16, 0), horaFin = LocalTime.of(17, 30))
-        val h3 = Horario(id = "hor_3", coachId = coach1.id, canchaId = cancha2.id, diaSemana = diaManana, horaInicio = LocalTime.of(9, 0), horaFin = LocalTime.of(10, 30))
+        val h1 = Horario(id = "hor_1", coachId = coach1.id, canchaId = cancha1.id, diaSemana = diaHoy, horaInicio = LocalTime.of(8, 0), horaFin = LocalTime.of(9, 30), jugadorId = j1.id)
+        val h2 = Horario(id = "hor_2", coachId = coach1.id, canchaId = cancha1.id, diaSemana = diaHoy, horaInicio = LocalTime.of(16, 0), horaFin = LocalTime.of(17, 30), jugadorId = j2.id)
+        val h3 = Horario(id = "hor_3", coachId = coach1.id, canchaId = cancha2.id, diaSemana = diaManana, horaInicio = LocalTime.of(9, 0), horaFin = LocalTime.of(10, 30), jugadorId = j3.id)
         _horarios.value = listOf(h1, h2, h3)
 
         val asig1 = Asignacion(id = "asig_1", jugadorId = j1.id, horarioId = h1.id)
@@ -206,7 +212,8 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
             correo = correo.trim().lowercase(),
             contrasena = contrasena,
             rol = Rol.COACH,
-            estado = EstadoUsuario.ACTIVO
+            estado = EstadoUsuario.ACTIVO,
+            esCoachPrincipal = false
         )
         _usuarios.value = _usuarios.value + nuevo
         _configs.value = _configs.value + (nuevo.id to ConfigUsuario(usuarioId = nuevo.id))
@@ -218,7 +225,8 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
         nombre: String,
         correo: String,
         contrasena: String,
-        estado: EstadoUsuario
+        estado: EstadoUsuario,
+        esCoachPrincipal: Boolean
     ): Usuario = withContext(Dispatchers.IO) {
         delay(10)
         if (_usuarios.value.any { it.correo.trim().equals(correo.trim(), ignoreCase = true) }) {
@@ -230,11 +238,28 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
             correo = correo.trim().lowercase(),
             contrasena = contrasena,
             rol = Rol.COACH,
-            estado = estado
+            estado = estado,
+            esCoachPrincipal = esCoachPrincipal
         )
         _usuarios.value = _usuarios.value + nuevo
         _configs.value = _configs.value + (nuevo.id to ConfigUsuario(usuarioId = nuevo.id))
         nuevo
+    }
+
+    override suspend fun actualizarCoachAdmin(
+        usuario: Usuario,
+        nuevaContrasena: String
+    ): Usuario = withContext(Dispatchers.IO) {
+        val actualizado = usuario.copy(
+            contrasena = if (nuevaContrasena.isNotBlank()) nuevaContrasena else usuario.contrasena,
+            rol = Rol.COACH,
+            esCoachPrincipal = usuario.esCoachPrincipal
+        )
+        _usuarios.value = _usuarios.value.map { if (it.id == actualizado.id) actualizado else it }
+        if (_usuarioActual.value?.id == actualizado.id) {
+            _usuarioActual.value = actualizado
+        }
+        actualizado
     }
 
     override suspend fun restaurarSesion(): Usuario? = withContext(Dispatchers.IO) {
@@ -329,6 +354,12 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
         _asignaciones.value = asignaciones
     }
 
+    override suspend fun addAsignacion(asignacion: Asignacion) = withContext(Dispatchers.IO) {
+        if (_asignaciones.value.none { it.jugadorId == asignacion.jugadorId && it.horarioId == asignacion.horarioId }) {
+            _asignaciones.value = _asignaciones.value + asignacion
+        }
+    }
+
     override suspend fun replaceAsignacionesForJugador(jugadorId: String, nuevas: List<Asignacion>) = withContext(Dispatchers.IO) {
         _asignaciones.value = _asignaciones.value.filterNot { it.jugadorId == jugadorId } + nuevas
     }
@@ -339,6 +370,10 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
 
     override suspend fun removeAsignacionesPorHorario(horarioId: String) = withContext(Dispatchers.IO) {
         _asignaciones.value = _asignaciones.value.filterNot { it.horarioId == horarioId }
+    }
+
+    override suspend fun addHistorialSesion(historial: HistorialSesion) = withContext(Dispatchers.IO) {
+        _historialSesiones.value = listOf(historial) + _historialSesiones.value
     }
 
     override suspend fun setPagos(pagos: List<Pago>) = withContext(Dispatchers.IO) {
@@ -355,6 +390,17 @@ class InMemoryAgendaTenisDataSource : AgendaTenisDataSource {
 
     override suspend fun removePago(pagoId: String) = withContext(Dispatchers.IO) {
         _pagos.value = _pagos.value.filterNot { it.id == pagoId }
+    }
+
+    private val recordatoriosManualesEnviados = mutableSetOf<String>()
+
+    override suspend fun enviarRecordatorioPagoJugador(jugadorId: String): String = withContext(Dispatchers.IO) {
+        val jugador = _jugadores.value.firstOrNull { it.id == jugadorId }
+            ?: throw DataSourceException("Jugador no encontrado")
+        if (!recordatoriosManualesEnviados.add(jugadorId)) {
+            throw DataSourceException("Ya se envió un recordatorio de pago para este periodo.")
+        }
+        "Recordatorio de pago enviado correctamente a ${jugador.correo}."
     }
 
     override suspend fun setConfigs(configs: Map<String, ConfigUsuario>) = withContext(Dispatchers.IO) {

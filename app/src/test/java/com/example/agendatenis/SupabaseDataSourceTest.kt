@@ -195,6 +195,8 @@ class SupabaseDataSourceTest {
                         MockResponse().setResponseCode(204)
                     path.startsWith("/rest/v1/asignaciones") && method == "POST" ->
                         jsonResponse(201, request.body.readUtf8())
+                    path.startsWith("/rest/v1/historial_sesiones") && method == "POST" ->
+                        jsonResponse(201, request.body.readUtf8().let { "[$it]" })
                     path.startsWith("/rest/v1/pagos") && method == "POST" ->
                         jsonResponse(201, request.body.readUtf8().let { "[$it]" })
                     path.startsWith("/rest/v1/pagos") && method == "PATCH" ->
@@ -291,30 +293,23 @@ class SupabaseDataSourceTest {
     }
 
     @Test
-    fun testCrearCoachAdminSoportaRespuestaConOConfirmationSinReemplazarSesionAdmin(): Unit = runBlocking {
+    fun testCrearCoachAdminUsaEdgeFunctionYConservaSesionAdminYCoachPrincipal(): Unit = runBlocking {
         installStandardAuthAndSyncDispatcher()
         assertTrue(repository.iniciarSesion("admin@agendatenis.com", "secret123").isSuccess)
 
-        var lastUsuarioPatchAuth = ""
+        var lastAuthHeader = ""
+        var lastRequestBody = ""
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 val method = request.method.orEmpty()
                 return when {
-                    path.startsWith("/auth/v1/signup") -> jsonResponse(
-                        // Simula respuesta GoTrue cuando confirmacion de correo esta activa (id en raiz)
-                        200,
-                        """{"id":"auth-nuevo-coach","email":"nuevo.coach@agendatenis.com"}"""
-                    )
-                    path.startsWith("/rest/v1/usuarios") && method == "GET" -> jsonResponse(
-                        200,
-                        """[{"id":"user_nuevo_1","auth_user_id":"auth-nuevo-coach","nombre":"Nuevo Coach","correo":"nuevo.coach@agendatenis.com","rol":"COACH","estado":"ACTIVO","es_coach_principal":false}]"""
-                    )
-                    path.startsWith("/rest/v1/usuarios") && method == "PATCH" -> {
-                        lastUsuarioPatchAuth = request.getHeader("Authorization").orEmpty()
+                    path.startsWith("/functions/v1/gestionar-coach") && method == "POST" -> {
+                        lastAuthHeader = request.getHeader("Authorization").orEmpty()
+                        lastRequestBody = request.body.readUtf8()
                         jsonResponse(
-                            200,
-                            """[{"id":"user_nuevo_1","auth_user_id":"auth-nuevo-coach","nombre":"Nuevo Coach","correo":"nuevo.coach@agendatenis.com","rol":"COACH","estado":"INACTIVO","es_coach_principal":false}]"""
+                            201,
+                            """{"usuario":{"id":"user_nuevo_1","auth_user_id":"auth-nuevo-coach","nombre":"Nuevo Coach Principal","correo":"nuevo.coach@agendatenis.com","rol":"COACH","estado":"ACTIVO","es_coach_principal":true}}"""
                         )
                     }
                     else -> jsonResponse(404, """{"message":"unexpected $method $path"}""")
@@ -324,17 +319,21 @@ class SupabaseDataSourceTest {
 
         val creado = repository.guardarCoachAdmin(
             id = null,
-            nombre = "Nuevo Coach",
+            nombre = "Nuevo Coach Principal",
             correo = "nuevo.coach@agendatenis.com",
             contrasena = "password123",
-            estado = EstadoUsuario.INACTIVO
+            estado = EstadoUsuario.ACTIVO,
+            esCoachPrincipal = true
         ).getOrThrow()
 
         assertEquals("user_nuevo_1", creado.id)
-        assertEquals(EstadoUsuario.INACTIVO, creado.estado)
-        assertEquals("Bearer access_tok_1", lastUsuarioPatchAuth)
+        assertEquals(Rol.COACH, creado.rol)
+        assertTrue(creado.esCoachPrincipal)
+        assertEquals(EstadoUsuario.ACTIVO, creado.estado)
+        assertEquals("Bearer access_tok_1", lastAuthHeader)
+        assertTrue(lastRequestBody.contains("\"es_coach_principal\":true"))
         assertEquals("access_tok_1", sessionStorage.read().accessToken)
-        assertTrue(repository.usuarios.value.any { it.id == "user_nuevo_1" })
+        assertTrue(repository.usuarios.value.any { it.id == "user_nuevo_1" && it.esCoachPrincipal })
     }
 
     @Test
@@ -512,6 +511,61 @@ class SupabaseDataSourceTest {
         assertFalse(repository.asignaciones.value.any { it.jugadorId == "jug_1" })
     }
 
+    @Test
+    fun testEnviarRecordatorioPagoLlamaEdgeFunctionYPropagaErroresReales(): Unit = runBlocking {
+        installStandardAuthAndSyncDispatcher()
+        assertTrue(repository.iniciarSesion("jorge@agendatenis.com", "secret123").isSuccess)
+
+        var lastRequestBody = ""
+        var lastAuthHeader = ""
+        var callCount = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/functions/v1/enviar-recordatorios" -> {
+                        callCount++
+                        lastRequestBody = request.body.readUtf8()
+                        lastAuthHeader = request.getHeader("Authorization").orEmpty()
+                        when (callCount) {
+                            1 -> jsonResponse(
+                                200,
+                                """{"ok":true,"enviado":true,"jugador_id":"jug_1","correo":"angel.veliz@ejemplo.com","proveedor_id":"re_test_12345","tipo_recordatorio":"VENCIDO","proxima_fecha":"2026-02-10","mensaje":"Recordatorio de pago enviado correctamente a angel.veliz@ejemplo.com."}"""
+                            )
+                            2 -> jsonResponse(
+                                409,
+                                """{"ok":false,"enviado":false,"error":"Ya se envió un recordatorio de pago para este periodo (2026-02-10)."}"""
+                            )
+                            else -> jsonResponse(
+                                502,
+                                """{"ok":false,"enviado":false,"error":"El proveedor de correo rechazó el envío (Resend HTTP 403)."}"""
+                            )
+                        }
+                    }
+                    else -> syncTablesResponse(path)
+                }
+            }
+        }
+
+        // 1) Envío exitoso con proveedor_id verificado
+        val okRes = repository.enviarRecordatorioPagoJugador("jug_1")
+        assertTrue("Esperado éxito, obtenido: ${okRes.exceptionOrNull()?.message}", okRes.isSuccess)
+        assertTrue(okRes.getOrThrow().contains("angel.veliz@ejemplo.com"))
+        assertEquals("Bearer access_tok_1", lastAuthHeader)
+        assertTrue(lastRequestBody.contains("\"jugador_id\":\"jug_1\""))
+        assertTrue(lastRequestBody.contains("\"origen\":\"manual_app\""))
+
+        // 2) Error 409 por duplicado
+        val dupRes = repository.enviarRecordatorioPagoJugador("jug_1")
+        assertTrue(dupRes.isFailure)
+        assertTrue(dupRes.exceptionOrNull()?.message?.contains("Ya se envió", ignoreCase = true) == true)
+
+        // 3) Error 502 real de Resend
+        val resendErr = repository.enviarRecordatorioPagoJugador("jug_1")
+        assertTrue(resendErr.isFailure)
+        assertTrue(resendErr.exceptionOrNull()?.message?.contains("Resend", ignoreCase = true) == true)
+    }
+
     private fun installStandardAuthAndSyncDispatcher() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -556,6 +610,10 @@ class SupabaseDataSourceTest {
             path.startsWith("/rest/v1/asignaciones") -> jsonResponse(
                 200,
                 """[{"id":"asig_1","jugador_id":"jug_1","horario_id":"hor_1"}]"""
+            )
+            path.startsWith("/rest/v1/historial_sesiones") -> jsonResponse(
+                200,
+                """[]"""
             )
             path.startsWith("/rest/v1/pagos") -> jsonResponse(
                 200,

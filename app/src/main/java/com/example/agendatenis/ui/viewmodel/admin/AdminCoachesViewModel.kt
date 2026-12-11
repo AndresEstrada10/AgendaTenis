@@ -36,7 +36,7 @@ class AdminCoachesViewModel(
             coaches.filter {
                 it.nombre.contains(query, ignoreCase = true) || it.correo.contains(query, ignoreCase = true)
             }
-        }.sortedBy { it.nombre }
+        }.sortedWith(compareByDescending<Usuario> { it.esCoachPrincipal }.thenBy { it.nombre })
 
         AdminCoachesUiState(
             coaches = coaches,
@@ -68,7 +68,8 @@ class AdminCoachesViewModel(
                 nombre = coach.nombre,
                 correo = coach.correo,
                 contrasena = "",
-                estado = nuevoEstado
+                estado = nuevoEstado,
+                esCoachPrincipal = coach.esCoachPrincipal
             ).onFailure { err ->
                 _errorMessage.value = err.message ?: "No se pudo cambiar el estado del coach"
             }

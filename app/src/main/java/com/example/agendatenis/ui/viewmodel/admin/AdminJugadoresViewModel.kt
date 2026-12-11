@@ -3,6 +3,7 @@ package com.example.agendatenis.ui.viewmodel.admin
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agendatenis.data.repository.IAgendaTenisRepository
+import com.example.agendatenis.model.EstadoUsuario
 import com.example.agendatenis.model.Jugador
 import com.example.agendatenis.model.Rol
 import com.example.agendatenis.model.Usuario
@@ -14,6 +15,7 @@ data class AdminJugadoresUiState(
     val coachFiltroId: String? = null,
     val jugadorParaReasignar: Jugador? = null,
     val coaches: List<Usuario> = emptyList(),
+    val coachesActivos: List<Usuario> = emptyList(),
     val coachesMap: Map<String, Usuario> = emptyMap(),
     val jugadoresFiltrados: List<Jugador> = emptyList(),
     val isLoading: Boolean = false,
@@ -46,7 +48,8 @@ class AdminJugadoresViewModel(
         val reasignarJugador = values[4] as Jugador?
         val error = values[5] as String?
 
-        val coachesList = usuarios.filter { it.rol == Rol.COACH }
+        val coachesList = usuarios.filter { it.rol == Rol.COACH }.sortedBy { it.nombre }
+        val coachesActivos = coachesList.filter { it.estado == EstadoUsuario.ACTIVO }
         val coachesMap = coachesList.associateBy { it.id }
 
         val filtrados = jugadores
@@ -56,8 +59,8 @@ class AdminJugadoresViewModel(
             .filter {
                 if (search.isBlank()) true
                 else it.nombre.contains(search, ignoreCase = true) ||
-                        it.telefono.contains(search) ||
-                        it.correo.contains(search, ignoreCase = true)
+                    it.telefono.contains(search) ||
+                    it.correo.contains(search, ignoreCase = true)
             }
             .sortedBy { it.nombre }
 
@@ -66,6 +69,7 @@ class AdminJugadoresViewModel(
             coachFiltroId = coachFiltro,
             jugadorParaReasignar = reasignarJugador,
             coaches = coachesList,
+            coachesActivos = coachesActivos,
             coachesMap = coachesMap,
             jugadoresFiltrados = filtrados,
             isLoading = false,
@@ -87,10 +91,12 @@ class AdminJugadoresViewModel(
 
     fun onSeleccionarJugadorParaReasignar(jugador: Jugador?) {
         _jugadorParaReasignar.value = jugador
+        _errorMessage.value = null
     }
 
     fun seleccionarJugadorParaReasignar(jugador: Jugador?) {
         _jugadorParaReasignar.value = jugador
+        _errorMessage.value = null
     }
 
     fun limpiarError() {

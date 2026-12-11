@@ -15,6 +15,7 @@ data class AdminFormCoachUiState(
     val correo: String = "",
     val contrasena: String = "",
     val estado: EstadoUsuario = EstadoUsuario.ACTIVO,
+    val esCoachPrincipal: Boolean = false,
     val isPasswordVisible: Boolean = false,
     val errorMessage: String? = null,
     val isGuardando: Boolean = false,
@@ -40,6 +41,7 @@ class AdminFormCoachViewModel(
                         correo = coach.correo,
                         contrasena = "",
                         estado = coach.estado,
+                        esCoachPrincipal = coach.esCoachPrincipal,
                         esEdicion = true
                     )
                 } else {
@@ -69,7 +71,11 @@ class AdminFormCoachViewModel(
     }
 
     fun onEstadoChange(estado: EstadoUsuario) {
-        _uiState.value = _uiState.value.copy(estado = estado)
+        _uiState.value = _uiState.value.copy(estado = estado, errorMessage = null)
+    }
+
+    fun onEsCoachPrincipalChange(esPrincipal: Boolean) {
+        _uiState.value = _uiState.value.copy(esCoachPrincipal = esPrincipal, errorMessage = null)
     }
 
     fun onTogglePasswordVisible() {
@@ -108,7 +114,8 @@ class AdminFormCoachViewModel(
                 nombre = nombre,
                 correo = correo,
                 contrasena = contrasena,
-                estado = state.estado
+                estado = state.estado,
+                esCoachPrincipal = state.esCoachPrincipal
             )
             result.onSuccess {
                 onSuccess()

@@ -1,24 +1,105 @@
-# Gradle
+# ============================================================================
+# AgendaTenis — .gitignore (Android Studio + Kotlin + Gradle + Supabase + Resend)
+# ============================================================================
+
+# --- Secretos, credenciales y configuracion local (NUNCA subir a Git) ---
+local.properties
+!local.properties.example
+secrets.properties
+keystore.properties
+signing.properties
+apikeys.properties
+
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+!.env.template
+!**/.env.template
+
+# Claves privadas, certificados y firmas de Android / TLS / OAuth
+*.jks
+*.keystore
+*.bks
+*.jceks
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.der
+google-services.json
+firebase-adminsdk-*.json
+service-account*.json
+*service_role*
+signing_keys.json
+secrets.json
+
+# --- Supabase CLI, estado local y volcados de base de datos ---
+supabase/.temp/
+supabase/.branches/
+supabase/.env
+supabase/.env.*
+!supabase/.env.example
+supabase/signing_keys.json
+*.dump
+*.backup
+*.bak
+dump*.sql
+backup*.sql
+*_dump.sql
+*_backup.sql
+
+# --- Gradle y compilacion Android ---
 .gradle/
 build/
 */build/
+.cxx/
+.kotlin/
+.navigation/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+lint-results*.html
+lint-results*.xml
 
-# Android Studio
+# --- Android Studio / IntelliJ / Editores y herramientas locales ---
 .idea/
 *.iml
+*.ipr
+*.iws
+.vscode/
+.cursor/
+.claude/
+.gemini/
+*.swp
+*.swo
+*~
 
-# Local configuration & secrets
-local.properties
-.env
-.env.*
-!.env.example
-supabase/.env
-*.jks
-*.keystore
+# --- Node.js / Deno (pruebas y tooling de Edge Functions) ---
+node_modules/
+.npm/
+.deno/
 
-# Generated files
-captures/
+# --- Logs y volcados de depuracion ---
+*.log
+logcat*.txt
+hs_err_pid*
+replay_pid*
 
-# OS files
-.DS_Store
+# --- Archivos temporales del sistema operativo (Windows / macOS / Linux) ---
 Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+.AppleDouble
+.LSOverride
+._*

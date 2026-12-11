@@ -34,12 +34,17 @@ supabase/
 ├── migrations/
 │   ├── 20261122_initial_schema.sql                  # Tablas base, cálculos y recordatorios_envios
 │   ├── 20261206_complete_schema_and_rls.sql         # Esquema completo, trigger Auth y RLS en todas las tablas
-│   └── 20261207_secure_reminders_and_cron.sql       # Endurecimiento de RPCs, permisos service_role y pg_cron con Vault
+│   ├── 20261207_secure_reminders_and_cron.sql       # Endurecimiento de RPCs, permisos service_role y pg_cron con Vault
+│   └── 20261210_coach_principal_horarios_y_auth.sql # Coach Principal persistente, horarios por jugador, historial_sesiones y cron seguro
 └── functions/
-    └── enviar-recordatorios/
+    ├── enviar-recordatorios/
+    │   ├── deno.json                                # Configuración del compilador Deno
+    │   ├── handler.ts                               # Lógica segura y testeable de validación, HTML y envío
+    │   └── index.ts                                 # Entrypoint Deno/Supabase
+    └── gestionar-coach/
         ├── deno.json                                # Configuración del compilador Deno
-        ├── handler.ts                               # Lógica segura y testeable de validación, HTML y envío
-        └── index.ts                                 # Entrypoint Deno/Supabase
+        ├── handler.ts                               # Creación/edición segura de COACH y COACH PRINCIPAL (solo ADMIN)
+        └── index.ts                                 # Entrypoint Deno/Supabase con Auth Admin API (`email_confirm: true`)
 ```
 
 ---
@@ -73,11 +78,14 @@ supabase secrets set CRON_SECRET="tu_secreto_cron_largo_y_aleatorio"
 ```
 *(Nota: `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` se inyectan automáticamente en Supabase Edge Functions.)*
 
-### 4. Desplegar la Edge Function
+### 4. Desplegar las Edge Functions
 ```bash
-supabase functions deploy enviar-recordatorios --no-verify-jwt
+supabase functions deploy enviar-recordatorios
+supabase functions deploy gestionar-coach
 ```
-*Nota: `--no-verify-jwt` permite que `pg_cron` envíe el encabezado `x-cron-secret` sin requerir un JWT de usuario; la propia función valida estrictamente `CRON_SECRET` o `SUPABASE_SERVICE_ROLE_KEY` en cada petición y devuelve `401` ante cualquier llamada no autorizada.*
+*Nota de seguridad: la verificación JWT está declarada por función en `supabase/config.jsonc`:*
+- *`enviar-recordatorios` usa `verify_jwt: false` únicamente porque es invocada por `pg_cron` sin JWT de usuario y valida estrictamente `x-cron-secret` (Vault) o `SUPABASE_SERVICE_ROLE_KEY` con `timingSafeEqual` en cada petición (`401` si falla).*
+- *`gestionar-coach` usa `verify_jwt: true` (verificación JWT en el gateway) además de validar internamente el token con `auth.getUser(jwt)` y exigir `rol = 'ADMIN'` y `estado = 'ACTIVO'` en `public.usuarios`.*
 
 ### 5. Configurar Supabase Vault para `pg_cron`
 En el **SQL Editor** de Supabase, guarda la URL de tu proyecto y el **mismo** `CRON_SECRET` en Vault para que el cron diario pueda autenticar la llamada:

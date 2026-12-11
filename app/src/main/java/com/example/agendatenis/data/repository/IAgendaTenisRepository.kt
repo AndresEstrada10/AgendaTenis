@@ -28,6 +28,7 @@ interface IAgendaTenisRepository {
     val jugadores: StateFlow<List<Jugador>>
     val horarios: StateFlow<List<Horario>>
     val asignaciones: StateFlow<List<Asignacion>>
+    val historialSesiones: StateFlow<List<HistorialSesion>>
     val pagos: StateFlow<List<Pago>>
     val configs: StateFlow<Map<String, ConfigUsuario>>
     val usuarioActual: StateFlow<Usuario?>
@@ -50,12 +51,15 @@ interface IAgendaTenisRepository {
     suspend fun calcularEstadoPago(jugadorId: String): PagoCalculado?
     suspend fun obtenerRecordatoriosParaCoach(coachId: String): List<RecordatorioItem>
     suspend fun obtenerClasesDeHoyParaCoach(coachId: String): List<ClaseHoyItem>
+    suspend fun obtenerProximasSesionesParaCoach(coachId: String?): List<SesionProgramadaItem>
+    suspend fun obtenerCanchasPorCiudad(): List<CanchasPorCiudadResumen>
 
     // Pagos
     suspend fun registrarPago(jugadorId: String, fecha: LocalDate, monto: Double, observacion: String?): Result<Pago>
     suspend fun actualizarPago(pagoId: String, fecha: LocalDate, monto: Double, observacion: String?): Result<Pago>
     suspend fun eliminarPago(pagoId: String): Result<Unit>
     suspend fun obtenerPagosPorJugador(jugadorId: String): List<Pago>
+    suspend fun enviarRecordatorioPagoJugador(jugadorId: String): Result<String>
 
     // Jugadores
     suspend fun guardarJugador(
@@ -66,19 +70,32 @@ interface IAgendaTenisRepository {
         fechaInicio: LocalDate,
         valorMensual: Double,
         coachId: String,
-        horariosIds: List<String>
+        horariosIds: List<String> = emptyList(),
+        actualizarAsignaciones: Boolean = false
     ): Result<Jugador>
     suspend fun eliminarJugador(jugadorId: String): Result<String>
 
-    // Horarios
+    // Horarios / Sesiones por Jugador
+    suspend fun guardarSesionesJugador(
+        jugadorId: String,
+        canchaId: String,
+        diasSemana: List<DiaSemana>,
+        horaInicio: LocalTime,
+        horaFin: LocalTime,
+        notas: String? = null
+    ): Result<List<Horario>>
+
     suspend fun guardarHorario(
         id: String?,
         coachId: String,
         canchaId: String,
         diaSemana: DiaSemana,
         horaInicio: LocalTime,
-        horaFin: LocalTime
+        horaFin: LocalTime,
+        jugadorId: String? = null,
+        notas: String? = null
     ): Result<Horario>
+
     suspend fun eliminarHorario(horarioId: String): Result<Unit>
 
     // Catálogos (Ciudades y Canchas)
@@ -88,7 +105,14 @@ interface IAgendaTenisRepository {
     suspend fun eliminarCancha(canchaId: String): Result<Unit>
 
     // Administración
-    suspend fun guardarCoachAdmin(id: String?, nombre: String, correo: String, contrasena: String, estado: EstadoUsuario): Result<Usuario>
+    suspend fun guardarCoachAdmin(
+        id: String?,
+        nombre: String,
+        correo: String,
+        contrasena: String,
+        estado: EstadoUsuario,
+        esCoachPrincipal: Boolean = false
+    ): Result<Usuario>
     suspend fun reasignarCoachAJugador(jugadorId: String, nuevoCoachId: String): Result<Unit>
     suspend fun obtenerResumenAdmin(): AdminResumen
     suspend fun obtenerResumenCoachesGestion(): List<ResumenCoachGestion>

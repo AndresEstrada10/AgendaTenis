@@ -21,7 +21,6 @@ import com.example.agendatenis.di.DefaultAppContainer
 import com.example.agendatenis.di.ViewModelFactory
 import com.example.agendatenis.model.Rol
 import com.example.agendatenis.model.TemaApp
-import com.example.agendatenis.model.esCoachPrincipal
 import com.example.agendatenis.navigation.*
 import com.example.agendatenis.ui.screens.admin.*
 import com.example.agendatenis.ui.screens.auth.LoginScreen
@@ -47,12 +46,10 @@ fun AppRoot(
     val viewModelFactory = remember(repository, themeRepository) {
         ViewModelFactory(repository, themeRepository)
     }
-    // ViewModel del contenedor raíz: también permanece activo en Login y al cerrar sesión.
     val themeViewModel: ThemeViewModel = viewModel(factory = viewModelFactory)
     val themeUiState by themeViewModel.uiState.collectAsStateWithLifecycle()
     val usuarioActual by repository.usuarioActual.collectAsStateWithLifecycle()
 
-    // Esperar la primera lectura evita mostrar un tema distinto al guardado al iniciar.
     if (!themeUiState.cargado) return
     val isDark = when (themeUiState.tema) {
         TemaApp.OSCURO -> true
@@ -187,7 +184,7 @@ fun AppRoot(
                 ) { backStackEntry ->
                     val tabName = backStackEntry.arguments?.getString("tab")
                     val initialTab = CoachTab.entries.firstOrNull { it.name == tabName } ?: CoachTab.INICIO
-                    val coachId = usuarioActual?.id ?: "user_coach_1"
+                    val coachId = usuarioActual?.id ?: ""
                     val isPrincipal = usuarioActual?.esCoachPrincipal == true
                     var selectedTab by remember(tabName) { mutableStateOf(initialTab) }
 
@@ -207,6 +204,12 @@ fun AppRoot(
                                 CoachTab.AGENDA,
                                 CoachTab.AJUSTES
                             )
+                        }
+                    }
+
+                    LaunchedEffect(isPrincipal) {
+                        if (!isPrincipal && selectedTab == CoachTab.COACHES) {
+                            selectedTab = CoachTab.INICIO
                         }
                     }
 
@@ -241,7 +244,15 @@ fun AppRoot(
                                             navController.navigate(Routes.formPago(jId))
                                         },
                                         onNavigateToGestionCoaches = {
-                                            navController.navigate(Routes.GESTION_COACHES_PRINCIPAL)
+                                            if (isPrincipal) selectedTab = CoachTab.COACHES
+                                        },
+                                        onNavigateToAgenda = { selectedTab = CoachTab.AGENDA },
+                                        onNavigateToJugadores = { selectedTab = CoachTab.JUGADORES },
+                                        onNavigateToProgramarSesion = {
+                                            navController.navigate(Routes.formHorario(coachId = coachId))
+                                        },
+                                        onNavigateToCanchas = {
+                                            navController.navigate(Routes.CANCHAS_COACH)
                                         }
                                     )
                                 }
@@ -257,7 +268,7 @@ fun AppRoot(
                                 CoachTab.JUGADORES -> {
                                     val jugadoresViewModel: JugadoresViewModel = viewModel(factory = viewModelFactory)
                                     LaunchedEffect(coachId) {
-                                        jugadoresViewModel.init(coachId)
+                                        if (coachId.isNotBlank()) jugadoresViewModel.init(coachId)
                                     }
                                     val jugadoresUiState by jugadoresViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -280,7 +291,7 @@ fun AppRoot(
                                 CoachTab.AGENDA -> {
                                     val agendaViewModel: AgendaCoachViewModel = viewModel(factory = viewModelFactory)
                                     LaunchedEffect(coachId) {
-                                        agendaViewModel.init(coachId)
+                                        if (coachId.isNotBlank()) agendaViewModel.init(coachId)
                                     }
                                     val agendaUiState by agendaViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -288,19 +299,23 @@ fun AppRoot(
                                         uiState = agendaUiState,
                                         coachId = coachId,
                                         onCoachFiltroChange = agendaViewModel::onCoachFiltroChange,
+                                        onDiaFiltroChange = agendaViewModel::onDiaFiltroChange,
                                         onSeleccionarHorarioParaEliminar = agendaViewModel::onSeleccionarHorarioParaEliminar,
                                         onConfirmarEliminarHorario = agendaViewModel::eliminarHorarioConfirmado,
                                         onNavigateToCrearHorario = {
-                                            navController.navigate(Routes.formHorario(coachId = coachId))
+                                            navController.navigate(Routes.formHorario(coachId = agendaUiState.coachSeleccionadoId ?: coachId))
                                         },
                                         onNavigateToEditarHorario = { hId ->
                                             navController.navigate(Routes.formHorario(coachId = coachId, horarioId = hId))
+                                        },
+                                        onNavigateToDetalleJugador = { jId ->
+                                            navController.navigate(Routes.detalleJugador(jId))
                                         },
                                         onNavigateToVerCanchas = {
                                             navController.navigate(Routes.CANCHAS_COACH)
                                         },
                                         onNavigateToGestionCoaches = {
-                                            navController.navigate(Routes.GESTION_COACHES_PRINCIPAL)
+                                            if (isPrincipal) navController.navigate(Routes.GESTION_COACHES_PRINCIPAL)
                                         },
                                         onLimpiarError = agendaViewModel::limpiarError
                                     )
@@ -309,7 +324,7 @@ fun AppRoot(
                                 CoachTab.AJUSTES -> {
                                     val configCoachViewModel: ConfiguracionCoachViewModel = viewModel(factory = viewModelFactory)
                                     LaunchedEffect(coachId) {
-                                        configCoachViewModel.init(coachId)
+                                        if (coachId.isNotBlank()) configCoachViewModel.init(coachId)
                                     }
                                     val configCoachUiState by configCoachViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -335,7 +350,7 @@ fun AppRoot(
                     }
                 }
 
-                // 5. Coach Principal (Jorge): Gestión y asignación de coaches
+                // 5. Coach Principal: Gestión y supervisión de equipo
                 composable(Routes.GESTION_COACHES_PRINCIPAL) {
                     gestionCoachesContent { navController.popBackStack() }
                 }
@@ -353,7 +368,7 @@ fun AppRoot(
                 ) { backStackEntry ->
                     val tabName = backStackEntry.arguments?.getString("tab")
                     val initialTab = AdminTab.entries.firstOrNull { it.name == tabName } ?: AdminTab.INICIO
-                    val adminId = usuarioActual?.id ?: "user_admin_1"
+                    val adminId = usuarioActual?.id ?: ""
                     var selectedTab by remember(tabName) { mutableStateOf(initialTab) }
 
                     Scaffold(
@@ -379,8 +394,7 @@ fun AppRoot(
                                     AdminHomeScreen(
                                         uiState = adminHomeUiState,
                                         onNavigateToCoaches = { selectedTab = AdminTab.COACHES },
-                                        onNavigateToJugadores = { selectedTab = AdminTab.JUGADORES },
-                                        onNavigateToCatalogos = { selectedTab = AdminTab.CATALOGOS }
+                                        onNavigateToJugadores = { selectedTab = AdminTab.JUGADORES }
                                     )
                                 }
 
@@ -439,7 +453,7 @@ fun AppRoot(
                                 AdminTab.AJUSTES -> {
                                     val adminConfigViewModel: AdminConfiguracionViewModel = viewModel(factory = viewModelFactory)
                                     LaunchedEffect(adminId) {
-                                        adminConfigViewModel.init(adminId)
+                                        if (adminId.isNotBlank()) adminConfigViewModel.init(adminId)
                                     }
                                     val adminConfigUiState by adminConfigViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -489,6 +503,16 @@ fun AppRoot(
                         onNavigateToEditarPago = { jId, pId ->
                             navController.navigate(Routes.formPago(jId, pId))
                         },
+                        onNavigateToProgramarSesion = { jId, cId ->
+                            navController.navigate(Routes.formHorario(coachId = cId, jugadorId = jId))
+                        },
+                        onNavigateToEditarSesion = { cId, hId, jId ->
+                            navController.navigate(Routes.formHorario(coachId = cId, horarioId = hId, jugadorId = jId))
+                        },
+                        onSetHorarioParaEliminar = detalleViewModel::setHorarioParaEliminar,
+                        onConfirmarEliminarHorario = detalleViewModel::eliminarHorarioConfirmado,
+                        onSetMostrarDialogReasignar = detalleViewModel::setMostrarDialogReasignar,
+                        onConfirmarReasignarCoach = detalleViewModel::reasignarCoach,
                         onSetMostrarConfirmarEliminar = detalleViewModel::setMostrarConfirmarEliminar,
                         onConfirmarEliminarJugador = {
                             detalleViewModel.eliminarJugadorConfirmado {
@@ -496,7 +520,11 @@ fun AppRoot(
                             }
                         },
                         onSetPagoAEliminar = detalleViewModel::setPagoAEliminar,
-                        onConfirmarEliminarPago = detalleViewModel::eliminarPagoConfirmado
+                        onConfirmarEliminarPago = detalleViewModel::eliminarPagoConfirmado,
+                        onSolicitarEnviarRecordatorio = detalleViewModel::solicitarEnviarRecordatorio,
+                        onCancelarDialogEnviarRecordatorio = detalleViewModel::cancelarDialogEnviarRecordatorio,
+                        onConfirmarEnviarRecordatorio = detalleViewModel::confirmarEnviarRecordatorio,
+                        onDismissMensaje = { detalleViewModel.setMensajeResultado(null) }
                     )
                 }
 
@@ -512,7 +540,7 @@ fun AppRoot(
                     )
                 ) { backStackEntry ->
                     val jugadorId = backStackEntry.arguments?.getString("jugadorId")
-                    val coachId = usuarioActual?.id ?: "user_coach_1"
+                    val coachId = usuarioActual?.id ?: ""
                     val formJugadorViewModel: FormJugadorViewModel = viewModel(factory = viewModelFactory)
                     LaunchedEffect(jugadorId, coachId) {
                         formJugadorViewModel.init(coachId, jugadorId)
@@ -575,7 +603,7 @@ fun AppRoot(
                     )
                 }
 
-                // 10. Formulario de Horario (Crear / Editar)
+                // 10. Formulario de Sesiones por Jugador (Programar / Editar)
                 composable(
                     route = Routes.FORM_HORARIO,
                     arguments = listOf(
@@ -588,29 +616,38 @@ fun AppRoot(
                             type = NavType.StringType
                             nullable = true
                             defaultValue = null
+                        },
+                        navArgument("jugadorId") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
                         }
                     )
                 ) { backStackEntry ->
                     val paramCoachId = backStackEntry.arguments?.getString("coachId")
-                    val coachId = paramCoachId ?: (usuarioActual?.id ?: "user_coach_1")
+                    val coachId = paramCoachId ?: (usuarioActual?.id ?: "")
                     val horarioId = backStackEntry.arguments?.getString("horarioId")
+                    val jugadorIdParam = backStackEntry.arguments?.getString("jugadorId")
                     val formHorarioViewModel: FormHorarioViewModel = viewModel(factory = viewModelFactory)
-                    LaunchedEffect(coachId, horarioId) {
-                        formHorarioViewModel.init(coachId, horarioId)
+                    LaunchedEffect(coachId, horarioId, jugadorIdParam) {
+                        formHorarioViewModel.init(coachId, horarioId, jugadorIdParam)
                     }
                     val formHorarioUiState by formHorarioViewModel.uiState.collectAsStateWithLifecycle()
 
                     FormHorarioScreen(
                         uiState = formHorarioUiState,
-                        isCoachPrincipal = usuarioActual?.esCoachPrincipal == true,
+                        isCoachPrincipal = usuarioActual?.esCoachPrincipal == true || usuarioActual?.rol == Rol.ADMIN,
                         coachId = formHorarioUiState.coachId,
+                        onJugadorIdChange = formHorarioViewModel::onJugadorIdChange,
                         onCoachIdChange = formHorarioViewModel::onCoachIdChange,
                         onCanchaIdChange = formHorarioViewModel::onCanchaIdChange,
                         onDiaSemanaChange = formHorarioViewModel::onDiaSemanaChange,
+                        onToggleDiaSemana = formHorarioViewModel::onToggleDiaSemana,
                         onHoraInicioChange = formHorarioViewModel::onHoraInicioChange,
                         onHoraFinChange = formHorarioViewModel::onHoraFinChange,
                         onHoraInicioTextoChange = formHorarioViewModel::onHoraInicioTextoChange,
                         onHoraFinTextoChange = formHorarioViewModel::onHoraFinTextoChange,
+                        onNotasChange = formHorarioViewModel::onNotasChange,
                         onGuardarClick = {
                             formHorarioViewModel.guardar {
                                 navController.popBackStack()
@@ -631,7 +668,7 @@ fun AppRoot(
                     )
                 }
 
-                // 12. Formulario de Coach en Admin (Crear / Editar)
+                // 12. Formulario de Entrenador en Admin (Crear / Editar)
                 composable(
                     route = Routes.ADMIN_FORM_COACH,
                     arguments = listOf(
@@ -655,6 +692,7 @@ fun AppRoot(
                         onCorreoChange = formCoachViewModel::onCorreoChange,
                         onContrasenaChange = formCoachViewModel::onContrasenaChange,
                         onEstadoChange = formCoachViewModel::onEstadoChange,
+                        onEsCoachPrincipalChange = formCoachViewModel::onEsCoachPrincipalChange,
                         onGuardarClick = {
                             formCoachViewModel.guardar {
                                 navController.popBackStack()

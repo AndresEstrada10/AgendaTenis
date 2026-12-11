@@ -12,12 +12,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.agendatenis.model.*
 import com.example.agendatenis.ui.components.AvatarConIniciales
+import com.example.agendatenis.ui.components.BannerPagoRegistrado
 import com.example.agendatenis.ui.components.ConfirmacionDialog
+import com.example.agendatenis.ui.components.EtiquetaBadge
 import com.example.agendatenis.ui.theme.*
 import com.example.agendatenis.ui.viewmodel.coach.GestionCoachesUiState
 
@@ -37,43 +40,56 @@ fun GestionCoachesPrincipalScreen(
 ) {
     val canchasMap = uiState.canchasMap
     val ciudadesMap = uiState.ciudadesMap
-    val coaches = uiState.coaches
+    val coachesActivos = uiState.coachesActivos.ifEmpty { uiState.coaches }
     val jugadorParaReasignar = uiState.jugadorParaReasignar
     val horarioAEliminar = uiState.horarioParaEliminar
     val coachPrincipalNombre = uiState.usuarioActual?.nombre?.takeIf { it.isNotBlank() } ?: "Coach Principal"
 
-    // Diálogo Reasignar Jugador
     if (jugadorParaReasignar != null) {
         val jug = jugadorParaReasignar
         AlertDialog(
             onDismissRequest = { onSetJugadorParaReasignar(null) },
-            title = { Text("Reasignar Jugador: ${jug.nombre}") },
+            title = { Text("Reasignar a ${jug.nombre}", fontWeight = FontWeight.Bold) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Selecciona el coach a quien se le designará este jugador:",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Selecciona el entrenador destino. Sus sesiones futuras se transferirán automáticamente si no hay conflictos de horario:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    coaches.forEach { c ->
+                    coachesActivos.forEach { c ->
                         val isCurrent = c.id == jug.coachId
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !isCurrent) {
                                     onReasignarCoach(jug.id, c.id)
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = isCurrent,
                                 onClick = {
-                                    onReasignarCoach(jug.id, c.id)
+                                    if (!isCurrent) onReasignarCoach(jug.id, c.id)
                                 }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = "${c.nombre} ${if (isCurrent) "(Actual)" else ""}")
+                            Column {
+                                Text(
+                                    text = "${c.nombre} ${if (isCurrent) "(Actual)" else ""}",
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                                )
+                                if (c.esCoachPrincipal) {
+                                    Text(
+                                        text = "Coach Principal",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -86,12 +102,11 @@ fun GestionCoachesPrincipalScreen(
         )
     }
 
-    // Diálogo Eliminar Horario
     if (horarioAEliminar != null) {
         ConfirmacionDialog(
-            titulo = "¿Eliminar Horario Designado?",
-            mensaje = "¿Deseas eliminar el horario de ${horarioAEliminar.diaSemana.nombreCompleto} (${horarioAEliminar.horaInicio} - ${horarioAEliminar.horaFin})?",
-            textoConfirmar = "Eliminar",
+            titulo = "¿Cancelar Sesión Programada?",
+            mensaje = "¿Deseas cancelar la sesión de ${horarioAEliminar.diaSemana.nombreCompleto} (${horarioAEliminar.horaInicio} - ${horarioAEliminar.horaFin})? Se conservará el registro en el historial.",
+            textoConfirmar = "Cancelar Sesión",
             esDestructivo = true,
             onConfirmar = onConfirmarEliminarHorario,
             onCancelar = { onSetHorarioParaEliminar(null) }
@@ -103,9 +118,9 @@ fun GestionCoachesPrincipalScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Gestión de Coaches", fontWeight = FontWeight.Bold)
+                        Text("Supervisión de Equipo", fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Coach Principal ($coachPrincipalNombre)",
+                            text = "Coach Principal • $coachPrincipalNombre",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -125,13 +140,23 @@ fun GestionCoachesPrincipalScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 40.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 44.dp)
         ) {
+            if (uiState.successMessage != null) {
+                item {
+                    BannerPagoRegistrado(
+                        mensaje = uiState.successMessage,
+                        onDismiss = onLimpiarError
+                    )
+                }
+            }
+
             if (uiState.errorMessage != null) {
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -141,6 +166,7 @@ fun GestionCoachesPrincipalScreen(
                             Text(
                                 text = uiState.errorMessage,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = onLimpiarError) {
@@ -159,40 +185,45 @@ fun GestionCoachesPrincipalScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.AccountBox, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.SupervisorAccount, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Panel de Supervisión y Asignación",
+                                text = "Panel del Coach Principal",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Como Coach Principal tienes la facultad de visualizar todos los coaches, supervisar sus jugadores designados, y asignarles canchas y horarios de entrenamiento.",
-                            style = MaterialTheme.typography.bodySmall
+                            text = "Supervisa entrenadores, asigna o reasigna jugadores validando disponibilidad sin conflictos y controla las sesiones programadas.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                 }
             }
 
-            items(uiState.coachesGestion) { itemGestion ->
+            items(uiState.coachesGestion, key = { it.coach.id }) { itemGestion ->
                 val coach = itemGestion.coach
-                val esElMismo = coach.id == uiState.usuarioActual?.id || coach.id == "user_coach_1"
+                val esElMismo = coach.id == uiState.usuarioActual?.id
                 val jugadoresDelCoach = itemGestion.jugadoresDesignados
                 val horariosDelCoach = itemGestion.horariosDesignados
                 val canchasDesignadas = itemGestion.canchasDesignadas
 
-                var expandido by remember { mutableStateOf(esElMismo) }
+                var expandido by remember(coach.id) { mutableStateOf(esElMismo) }
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (esElMismo) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        containerColor = if (coach.estado == EstadoUsuario.INACTIVO)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.surface
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
@@ -201,9 +232,12 @@ fun GestionCoachesPrincipalScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AvatarConIniciales(nombre = coach.nombre, size = 50.dp)
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            AvatarConIniciales(nombre = coach.nombre, size = 48.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -213,18 +247,12 @@ fun GestionCoachesPrincipalScreen(
                                         text = coach.nombre,
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                     )
-                                    if (esElMismo) {
-                                        Surface(
-                                            color = TennisYellowActionContainer,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "COACH PRINCIPAL",
-                                                color = TennisOnYellow,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
+                                    if (coach.esCoachPrincipal) {
+                                        EtiquetaBadge(
+                                            texto = "COACH PRINCIPAL",
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
                                     }
                                 }
                                 Text(
@@ -232,7 +260,6 @@ fun GestionCoachesPrincipalScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         text = "${jugadoresDelCoach.size} jugador(es)",
@@ -241,14 +268,14 @@ fun GestionCoachesPrincipalScreen(
                                     )
                                     Text("•", style = MaterialTheme.typography.labelSmall)
                                     Text(
-                                        text = "${canchasDesignadas.size} cancha(s)",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.secondary
+                                        text = "${horariosDelCoach.size} sesión(es)",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
                                     )
                                     Text("•", style = MaterialTheme.typography.labelSmall)
                                     Text(
-                                        text = "${horariosDelCoach.size} horario(s)",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                        text = "${canchasDesignadas.size} cancha(s)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -256,14 +283,13 @@ fun GestionCoachesPrincipalScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        // Botón de alternar detalles
                         OutlinedButton(
                             onClick = { expandido = !expandido },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text(if (expandido) "Ocultar Detalles y Horarios" else "Administrar Canchas, Horarios y Jugadores")
+                            Text(if (expandido) "Ocultar detalles" else "Ver jugadores y sesiones")
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
                                 imageVector = if (expandido) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -275,29 +301,31 @@ fun GestionCoachesPrincipalScreen(
                         if (expandido) {
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // SECCIÓN 1: CANCHAS Y HORARIOS DESIGNADOS
+                            // SECCIÓN 1: SESIONES PROGRAMADAS POR JUGADOR
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Horarios y Canchas Designadas",
+                                    text = "Sesiones Programadas",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
-                                TextButton(
-                                    onClick = { onNavigateToCrearHorarioCoach(coach.id) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Designar Horario", fontSize = 12.sp)
+                                if (jugadoresDelCoach.isNotEmpty() && coach.estado == EstadoUsuario.ACTIVO) {
+                                    TextButton(
+                                        onClick = { onNavigateToCrearHorarioCoach(coach.id) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Programar sesión", fontSize = 12.sp)
+                                    }
                                 }
                             }
 
                             if (horariosDelCoach.isEmpty()) {
                                 Text(
-                                    text = "Sin horarios de clase ni canchas designadas para este coach.",
+                                    text = "Sin sesiones programadas para este entrenador.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 4.dp)
@@ -306,18 +334,20 @@ fun GestionCoachesPrincipalScreen(
                                 horariosDelCoach.forEach { h ->
                                     val cancha = canchasMap[h.canchaId]
                                     val ciudad = cancha?.let { ciudadesMap[it.ciudadId] }
+                                    val jugadoresSesion = uiState.jugadoresPorHorario[h.id].orEmpty()
+                                    val nombresJug = jugadoresSesion.joinToString(", ") { it.nombre }
 
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 3.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
@@ -326,10 +356,17 @@ fun GestionCoachesPrincipalScreen(
                                                     text = "${h.diaSemana.nombreCompleto}: ${h.horaInicio} - ${h.horaFin}",
                                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                                                 )
+                                                if (nombresJug.isNotBlank()) {
+                                                    Text(
+                                                        text = "Jugador: $nombresJug",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
                                                 Text(
-                                                    text = "Cancha: ${cancha?.nombre ?: ""} (${ciudad?.nombre ?: ""})",
+                                                    text = "${cancha?.nombre ?: "Cancha"} (${ciudad?.nombre ?: ""})",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             Row {
@@ -337,13 +374,13 @@ fun GestionCoachesPrincipalScreen(
                                                     onClick = { onNavigateToEditarHorarioCoach(coach.id, h.id) },
                                                     modifier = Modifier.size(32.dp)
                                                 ) {
-                                                    Icon(Icons.Default.Edit, contentDescription = "Editar horario", modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Default.Edit, contentDescription = "Editar sesión", modifier = Modifier.size(16.dp))
                                                 }
                                                 IconButton(
                                                     onClick = { onSetHorarioParaEliminar(h) },
                                                     modifier = Modifier.size(32.dp)
                                                 ) {
-                                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar horario", tint = TennisRedDestructive, modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Default.Cancel, contentDescription = "Cancelar sesión", tint = TennisRedDestructive, modifier = Modifier.size(16.dp))
                                                 }
                                             }
                                         }
@@ -353,16 +390,16 @@ fun GestionCoachesPrincipalScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // SECCIÓN 2: JUGADORES DESIGNADOS
+                            // SECCIÓN 2: JUGADORES ASIGNADOS
                             Text(
-                                text = "Jugadores Designados (${jugadoresDelCoach.size})",
+                                text = "Jugadores Asignados (${jugadoresDelCoach.size})",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Spacer(modifier = Modifier.height(6.dp))
 
                             if (jugadoresDelCoach.isEmpty()) {
                                 Text(
-                                    text = "Este coach no tiene jugadores designados actualmente.",
+                                    text = "Este entrenador no tiene jugadores asignados.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -372,8 +409,8 @@ fun GestionCoachesPrincipalScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 3.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -388,7 +425,7 @@ fun GestionCoachesPrincipalScreen(
                                                     .clickable { onNavigateToDetalleJugador(jug.id) },
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                AvatarConIniciales(nombre = jug.nombre, size = 32.dp)
+                                                AvatarConIniciales(nombre = jug.nombre, size = 34.dp)
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Column {
                                                     Text(
@@ -396,7 +433,7 @@ fun GestionCoachesPrincipalScreen(
                                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                                                     )
                                                     Text(
-                                                        text = "Tel: ${jug.telefono}",
+                                                        text = jug.telefono,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -405,12 +442,12 @@ fun GestionCoachesPrincipalScreen(
 
                                             OutlinedButton(
                                                 onClick = { onSetJugadorParaReasignar(jug) },
-                                                shape = RoundedCornerShape(6.dp),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                             ) {
-                                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Reasignar", fontSize = 11.sp)
+                                                Text("Reasignar", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }

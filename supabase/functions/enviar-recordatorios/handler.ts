@@ -12,9 +12,31 @@ export interface JugadorRecordatorio {
   fecha_ancla: string;
   proxima_fecha: string;
   dias_restantes: number;
-  tipo_recordatorio: "PROXIMO" | "HOY";
+  tipo_recordatorio: "PROXIMO" | "HOY" | "VENCIDO";
   asunto: string;
   motivo: string;
+}
+
+export interface UsuarioAuthPerfil {
+  id: string;
+  rol: "ADMIN" | "COACH";
+  estado: "ACTIVO" | "INACTIVO";
+  es_coach_principal: boolean;
+}
+
+export interface JugadorDetalleDb {
+  id: string;
+  nombre: string;
+  correo: string;
+  valor_mensual: number;
+  coach_id: string;
+  estado: "ACTIVO" | "INACTIVO";
+}
+
+export interface CalculoPagoRow {
+  fecha_ancla: string;
+  nro_pagos: number;
+  proxima_fecha: string;
 }
 
 export interface ResendSuccessResponse {
@@ -37,6 +59,10 @@ export interface SupabaseRpcClient {
     fn: string,
     params?: Record<string, unknown>,
   ): Promise<RpcResponse<T>>;
+  getUserByJwt?: (jwt: string) => Promise<{ id: string } | null>;
+  getUsuarioByAuthId?: (authUserId: string) => Promise<UsuarioAuthPerfil | null>;
+  getJugadorById?: (jugadorId: string) => Promise<JugadorDetalleDb | null>;
+  getDiasAnticipacion?: (coachId: string) => Promise<number>;
 }
 
 export interface HandlerEnv {
@@ -55,11 +81,12 @@ export interface HandlerDeps {
   ) => SupabaseRpcClient;
   fetchFn?: typeof fetch;
   sleepFn?: (ms: number) => Promise<void>;
+  nowFn?: () => Date;
 }
 
 const CONCEPTO_PAGO = "Cuota mensual de entrenamiento de tenis";
 const MAX_BODY_BYTES = 4096;
-const ALLOWED_BODY_KEYS = new Set(["origen", "test"]);
+const ALLOWED_BODY_KEYS = new Set(["origen", "test", "jugador_id"]);
 const EMAIL_REGEX =
   /^[^\s@<>()[\]\\,;:\"]+@[^\s@<>()[\]\\,;:\"]+\.[^\s@<>()[\]\\,;:\"]{2,}$/;
 const RATE_LIMIT_DELAY_MS = 600;
@@ -149,7 +176,10 @@ function isAuthorized(req: Request, env: HandlerEnv): boolean {
 
 async function parseAndValidateRequestBody(
   req: Request,
-): Promise<{ ok: true; origen: string } | { ok: false; status: number; error: string }> {
+): Promise<
+  | { ok: true; origen: string; jugadorId?: string }
+  | { ok: false; status: number; error: string }
+> {
   const rawBody = await req.text();
   if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
     return {
@@ -219,7 +249,42 @@ async function parseAndValidateRequestBody(
     origen = record.origen.trim();
   }
 
-  return { ok: true, origen };
+  let jugadorId: string | undefined;
+  if (record.jugador_id !== undefined) {
+    if (
+      typeof record.jugador_id !== "string" ||
+      record.jugador_id.trim().length === 0 ||
+      record.jugador_id.trim().length > 128 ||
+      !/^[a-zA-Z0-9_.-]+$/.test(record.jugador_id.trim())
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: "El identificador del jugador tiene un formato inválido.",
+      };
+    }
+    jugadorId = record.jugador_id.trim();
+  }
+
+  return { ok: true, origen, jugadorId };
+}
+
+export function getGuayaquilDateIso(now: Date = new Date()): string {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Guayaquil",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return formatter.format(now);
+}
+
+export function diffDaysIso(fromIso: string, toIso: string): number {
+  const [fy, fm, fd] = fromIso.split("-").map(Number);
+  const [ty, tm, td] = toIso.split("-").map(Number);
+  const fromUtc = Date.UTC(fy, fm - 1, fd);
+  const toUtc = Date.UTC(ty, tm - 1, td);
+  return Math.round((toUtc - fromUtc) / 86_400_000);
 }
 
 export function buildReminderEmailContent(candidato: JugadorRecordatorio): {
@@ -237,20 +302,22 @@ export function buildReminderEmailContent(candidato: JugadorRecordatorio): {
 
   const subject = sanitizeHeaderValue(
     candidato.asunto ||
-      (candidato.tipo_recordatorio === "HOY"
-        ? "Tu cuota mensual de tenis vence hoy - AgendaTenis"
-        : "Próximo vencimiento de tu cuota de tenis - AgendaTenis"),
+      (candidato.tipo_recordatorio === "VENCIDO"
+        ? "Recordatorio de pago vencido - AgendaTenis"
+        : candidato.tipo_recordatorio === "HOY"
+          ? "Recordatorio de pago: hoy inicia tu siguiente periodo mensual - AgendaTenis"
+          : "Se aproxima el final de tu periodo mensual - AgendaTenis"),
   );
 
   const textoPlano =
     `Hola ${nombreTrim},\n\n` +
-    `Te recordamos el estado de tu pago en AgendaTenis.\n\n` +
+    `Te recordamos que se aproxima el pago de tu siguiente periodo mensual en AgendaTenis.\n\n` +
     `Jugador: ${nombreTrim}\n` +
     `Concepto: ${CONCEPTO_PAGO}\n` +
     `Motivo: ${motivoTrim}\n` +
-    `Fecha de vencimiento: ${fechaTrim}\n` +
-    `Monto a pagar: $${valorFormateado}\n\n` +
-    `Por favor, coordina el registro de tu pago con tu coach responsable para mantener tu cupo y horarios asignados.\n\n` +
+    `Fecha de vencimiento del periodo: ${fechaTrim}\n` +
+    `Monto mensual a pagar: $${valorFormateado}\n\n` +
+    `Por favor, coordina el pago del siguiente mes con tu entrenador responsable para mantener tus sesiones programadas.\n\n` +
     `Saludos,\nEquipo AgendaTenis`;
 
   const nombreHtml = escapeHtml(nombreTrim);
@@ -258,11 +325,13 @@ export function buildReminderEmailContent(candidato: JugadorRecordatorio): {
   const fechaHtml = escapeHtml(fechaTrim);
   const conceptoHtml = escapeHtml(CONCEPTO_PAGO);
   const badgeClass =
-    candidato.tipo_recordatorio === "HOY" ? "badge-hoy" : "badge-prox";
+    candidato.tipo_recordatorio === "PROXIMO" ? "badge-prox" : "badge-hoy";
   const badgeText =
-    candidato.tipo_recordatorio === "HOY"
-      ? "VENCE HOY"
-      : "PRÓXIMO VENCIMIENTO";
+    candidato.tipo_recordatorio === "VENCIDO"
+      ? "PAGO VENCIDO"
+      : candidato.tipo_recordatorio === "HOY"
+        ? "VENCE HOY"
+        : "PRÓXIMO VENCIMIENTO";
 
   const htmlBody = `<!DOCTYPE html>
 <html lang="es">
@@ -408,6 +477,7 @@ async function sendEmailViaResend(
 export function createReminderHandler(deps: HandlerDeps) {
   const fetchFn = deps.fetchFn ?? fetch;
   const sleepFn = deps.sleepFn ?? defaultSleep;
+  const nowFn = deps.nowFn ?? (() => new Date());
 
   return async (req: Request): Promise<Response> => {
     if (req.method === "OPTIONS") {
@@ -439,20 +509,56 @@ export function createReminderHandler(deps: HandlerDeps) {
         );
       }
 
-      if (!env.cronSecret?.trim() && !supabaseServiceKey) {
-        return new Response(
-          JSON.stringify({
-            error: "Autenticación del servidor no configurada.",
-          }),
-          { status: 500, headers: { ...corsHeaders, ...jsonHeaders } },
-        );
-      }
+      const isServerAuth = isAuthorized(req, env);
+      const bearerToken = extractBearerToken(req.headers.get("authorization"));
+      let callerProfile: UsuarioAuthPerfil | null = null;
+      let supabaseClientCache: SupabaseRpcClient | null = null;
 
-      if (!isAuthorized(req, env)) {
-        return new Response(
-          JSON.stringify({ error: "No autorizado." }),
-          { status: 401, headers: { ...corsHeaders, ...jsonHeaders } },
-        );
+      const getSupabaseClient = () => {
+        if (!supabaseClientCache) {
+          supabaseClientCache = deps.createSupabaseClient(
+            supabaseUrl,
+            supabaseServiceKey,
+          );
+        }
+        return supabaseClientCache;
+      };
+
+      if (!isServerAuth) {
+        if (!bearerToken) {
+          return new Response(
+            JSON.stringify({ error: "No autorizado." }),
+            { status: 401, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const supabase = getSupabaseClient();
+        if (!supabase.getUserByJwt || !supabase.getUsuarioByAuthId) {
+          return new Response(
+            JSON.stringify({ error: "No autorizado." }),
+            { status: 401, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const authUser = await supabase.getUserByJwt(bearerToken);
+        if (!authUser?.id) {
+          return new Response(
+            JSON.stringify({
+              error: "Tu sesión ha expirado. Inicia sesión nuevamente.",
+            }),
+            { status: 401, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        callerProfile = await supabase.getUsuarioByAuthId(authUser.id);
+        if (!callerProfile || callerProfile.estado !== "ACTIVO") {
+          return new Response(
+            JSON.stringify({
+              error: "No tienes permisos para enviar recordatorios de pago.",
+            }),
+            { status: 403, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
       }
 
       const bodyValidation = await parseAndValidateRequestBody(req);
@@ -466,6 +572,16 @@ export function createReminderHandler(deps: HandlerDeps) {
         );
       }
 
+      // Usuarios autenticados desde la app solo pueden enviar recordatorio a un jugador específico
+      if (!isServerAuth && !bodyValidation.jugadorId) {
+        return new Response(
+          JSON.stringify({
+            error: "Se requiere indicar el jugador para el envío manual.",
+          }),
+          { status: 403, headers: { ...corsHeaders, ...jsonHeaders } },
+        );
+      }
+
       if (!resendApiKey) {
         return new Response(
           JSON.stringify({
@@ -476,11 +592,226 @@ export function createReminderHandler(deps: HandlerDeps) {
         );
       }
 
-      const supabase = deps.createSupabaseClient(
-        supabaseUrl,
-        supabaseServiceKey,
-      );
+      const supabase = getSupabaseClient();
 
+      // --- FLUJO MANUAL INDIVIDUAL (desde botón en ficha del jugador) ---
+      if (bodyValidation.jugadorId) {
+        if (!supabase.getJugadorById) {
+          return new Response(
+            JSON.stringify({
+              error: "Consulta de jugador no disponible en el servidor.",
+            }),
+            { status: 500, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const jugador = await supabase.getJugadorById(bodyValidation.jugadorId);
+        if (!jugador) {
+          return new Response(
+            JSON.stringify({ error: "Jugador no encontrado." }),
+            { status: 404, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        if (callerProfile) {
+          const esAdmin = callerProfile.rol === "ADMIN";
+          const esPrincipal =
+            callerProfile.rol === "COACH" && callerProfile.es_coach_principal;
+          const esPropietario = jugador.coach_id === callerProfile.id;
+          if (!esAdmin && !esPrincipal && !esPropietario) {
+            return new Response(
+              JSON.stringify({
+                error:
+                  "No tienes permisos para enviar recordatorios a jugadores de otro entrenador.",
+              }),
+              { status: 403, headers: { ...corsHeaders, ...jsonHeaders } },
+            );
+          }
+        }
+
+        if (jugador.estado !== "ACTIVO") {
+          return new Response(
+            JSON.stringify({
+              error:
+                "No se puede enviar un recordatorio porque el jugador está inactivo.",
+            }),
+            { status: 400, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const correoNorm = String(jugador.correo ?? "").trim().toLowerCase();
+        if (!isValidEmail(correoNorm)) {
+          return new Response(
+            JSON.stringify({
+              error:
+                "El jugador no tiene un correo electrónico válido registrado.",
+            }),
+            { status: 400, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const valorMensual = Number(jugador.valor_mensual);
+        if (!Number.isFinite(valorMensual) || valorMensual <= 0) {
+          return new Response(
+            JSON.stringify({
+              error: "El jugador no tiene una cuota mensual válida configurada.",
+            }),
+            { status: 400, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const { data: calcData, error: calcError } = await supabase.rpc<
+          CalculoPagoRow[] | CalculoPagoRow
+        >("calcular_proxima_fecha_pago", { p_jugador_id: jugador.id });
+
+        if (calcError) {
+          return new Response(
+            JSON.stringify({
+              error: "No se pudo consultar el estado de pago del jugador.",
+            }),
+            { status: 500, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const calcRow = Array.isArray(calcData) ? calcData[0] : calcData;
+        if (!calcRow?.proxima_fecha) {
+          return new Response(
+            JSON.stringify({
+              error: "No existe información de pago calculable para este jugador.",
+            }),
+            { status: 400, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const diasAnticipacion = supabase.getDiasAnticipacion
+          ? await supabase.getDiasAnticipacion(jugador.coach_id)
+          : 3;
+        const hoyIso = getGuayaquilDateIso(nowFn());
+        const proximaFechaIso = String(calcRow.proxima_fecha).slice(0, 10);
+        const diasRestantes = diffDaysIso(hoyIso, proximaFechaIso);
+
+        if (diasRestantes > diasAnticipacion) {
+          return new Response(
+            JSON.stringify({
+              error: `El jugador se encuentra al día en sus pagos (próximo vencimiento: ${proximaFechaIso}). No tiene un pago pendiente para recordar.`,
+            }),
+            { status: 409, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const tipoRecordatorio: "PROXIMO" | "HOY" | "VENCIDO" =
+          diasRestantes < 0
+            ? "VENCIDO"
+            : diasRestantes === 0
+              ? "HOY"
+              : "PROXIMO";
+
+        const asunto =
+          tipoRecordatorio === "VENCIDO"
+            ? "Recordatorio de pago vencido - AgendaTenis"
+            : tipoRecordatorio === "HOY"
+              ? "Recordatorio de pago: hoy inicia tu siguiente periodo mensual - AgendaTenis"
+              : "Se aproxima el final de tu periodo mensual - AgendaTenis";
+
+        const motivo =
+          tipoRecordatorio === "VENCIDO"
+            ? `Tu cuota mensual venció el ${proximaFechaIso} (hace ${Math.abs(diasRestantes)} día(s)). Por favor realiza el pago correspondiente al periodo pendiente.`
+            : tipoRecordatorio === "HOY"
+              ? "Tu periodo mensual finaliza hoy. Por favor realiza el pago correspondiente al siguiente mes."
+              : `Tu periodo mensual está próximo a finalizar (en ${diasRestantes} día(s)). Por favor prepárate para pagar el siguiente mes.`;
+
+        const candidatoManual: JugadorRecordatorio = {
+          jugador_id: jugador.id,
+          nombre: jugador.nombre,
+          correo: correoNorm,
+          valor_mensual: valorMensual,
+          coach_id: jugador.coach_id,
+          fecha_ancla: String(calcRow.fecha_ancla ?? proximaFechaIso).slice(0, 10),
+          proxima_fecha: proximaFechaIso,
+          dias_restantes: diasRestantes,
+          tipo_recordatorio: tipoRecordatorio,
+          asunto,
+          motivo,
+        };
+
+        const { subject, textoPlano, htmlBody } =
+          buildReminderEmailContent(candidatoManual);
+
+        const { data: envioId, error: regError } = await supabase.rpc<
+          string | null
+        >("registrar_intento_envio", {
+          p_jugador_id: candidatoManual.jugador_id,
+          p_tipo: candidatoManual.tipo_recordatorio,
+          p_ciclo: candidatoManual.proxima_fecha,
+          p_correo: correoNorm,
+          p_valor: candidatoManual.valor_mensual,
+          p_asunto: subject,
+          p_mensaje: textoPlano,
+        });
+
+        if (regError) {
+          return new Response(
+            JSON.stringify({
+              error: `No se pudo registrar el intento de envío: ${regError.message ?? "Error BD"}`,
+            }),
+            { status: 500, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        if (!envioId) {
+          return new Response(
+            JSON.stringify({
+              error: `Ya se envió un recordatorio de pago para este periodo (${proximaFechaIso}) o hay un envío en curso. No se generó un correo duplicado.`,
+            }),
+            { status: 409, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        const sendResult = await sendEmailViaResend(fetchFn, sleepFn, {
+          resendApiKey,
+          from: senderEmail,
+          to: correoNorm,
+          subject,
+          html: htmlBody,
+          text: textoPlano,
+        });
+
+        if (!sendResult.ok) {
+          await supabase.rpc("marcar_envio_fallido", {
+            p_envio_id: envioId,
+            p_error: sendResult.error,
+          });
+          return new Response(
+            JSON.stringify({
+              error: `No se pudo enviar el correo: ${sendResult.error}`,
+            }),
+            { status: 502, headers: { ...corsHeaders, ...jsonHeaders } },
+          );
+        }
+
+        await supabase.rpc("confirmar_envio_exitoso", {
+          p_envio_id: envioId,
+          p_proveedor_id: sendResult.providerId,
+        });
+
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            origen: bodyValidation.origen,
+            enviado: true,
+            jugador_id: jugador.id,
+            jugador: jugador.nombre,
+            correo: correoNorm,
+            tipo: tipoRecordatorio,
+            ciclo_fecha_pago: proximaFechaIso,
+            proveedor_id: sendResult.providerId,
+            mensaje: `Recordatorio de pago enviado correctamente a ${correoNorm}.`,
+          }),
+          { status: 200, headers: { ...corsHeaders, ...jsonHeaders } },
+        );
+      }
+
+      // --- FLUJO AUTOMÁTICO PROGRAMADO (pg_cron diario - sin modificaciones) ---
       const { data: candidatos, error: rpcError } = await supabase.rpc<
         JugadorRecordatorio[]
       >("obtener_jugadores_para_recordatorio");

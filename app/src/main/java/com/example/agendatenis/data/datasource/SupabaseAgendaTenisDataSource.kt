@@ -5,6 +5,7 @@ import com.example.agendatenis.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,7 +16,7 @@ import retrofit2.Response
 import java.io.IOException
 
 /**
- * Implementación real del DataSource conectada a Supabase (Auth + PostgREST HTTPS).
+ * Implementación real del DataSource conectada a Supabase (Auth + PostgREST + Edge Functions HTTPS).
  * Actúa como Single Source of Truth (SSOT) mediante StateFlows reactivos y ejecuta
  * toda operación de red explícitamente en Dispatchers.IO.
  */
@@ -45,6 +46,9 @@ class SupabaseAgendaTenisDataSource(
 
     private val _asignaciones = MutableStateFlow<List<Asignacion>>(emptyList())
     override val asignaciones: StateFlow<List<Asignacion>> = _asignaciones.asStateFlow()
+
+    private val _historialSesiones = MutableStateFlow<List<HistorialSesion>>(emptyList())
+    override val historialSesiones: StateFlow<List<HistorialSesion>> = _historialSesiones.asStateFlow()
 
     private val _pagos = MutableStateFlow<List<Pago>>(emptyList())
     override val pagos: StateFlow<List<Pago>> = _pagos.asStateFlow()
@@ -79,6 +83,17 @@ class SupabaseAgendaTenisDataSource(
     private suspend fun <T> executeWithTokenRefresh(
         block: suspend (bearerToken: String) -> Response<T>
     ): T {
+        val response = executeRawWithTokenRefresh(block)
+        if (!response.isSuccessful) {
+            throw mapHttpError(response.code(), parseErrorBody(response))
+        }
+        @Suppress("UNCHECKED_CAST")
+        return response.body() ?: (Unit as T)
+    }
+
+    private suspend fun <T> executeRawWithTokenRefresh(
+        block: suspend (bearerToken: String) -> Response<T>
+    ): Response<T> {
         ensureConfigured()
         val initialSession = sessionStorage.read()
         if (initialSession.accessToken.isBlank()) {
@@ -106,13 +121,7 @@ class SupabaseAgendaTenisDataSource(
                 }
             }
         }
-
-        if (!response.isSuccessful) {
-            throw mapHttpError(response.code(), parseErrorBody(response))
-        }
-
-        @Suppress("UNCHECKED_CAST")
-        return response.body() ?: (Unit as T)
+        return response
     }
 
     private suspend fun tryRefreshSession(failedAccessToken: String? = null): StoredSession? =
@@ -192,8 +201,12 @@ class SupabaseAgendaTenisDataSource(
         }
 
         val bearer = "Bearer $accessToken"
-        val profile = fetchProfileByAuthId(bearer, authUserId)
-            ?: throw DataSourceException("Perfil de usuario no encontrado en la base de datos")
+        val profile = fetchProfileByAuthId(bearer, authUserId) ?: run {
+            delay(250)
+            fetchProfileByAuthId(bearer, authUserId)
+        } ?: throw DataSourceException(
+            "Perfil de usuario no encontrado o no vinculado en la base de datos. Contacta al administrador."
+        )
 
         if (profile.estado == EstadoUsuario.INACTIVO) {
             runCatching { authApiProvider().signOut(bearer) }
@@ -262,8 +275,10 @@ class SupabaseAgendaTenisDataSource(
         }
 
         val bearer = "Bearer $accessToken"
-        val profile = fetchProfileByAuthId(bearer, authUserId)
-            ?: throw DataSourceException("No se pudo cargar el perfil del nuevo coach")
+        val profile = fetchProfileByAuthId(bearer, authUserId) ?: run {
+            delay(250)
+            fetchProfileByAuthId(bearer, authUserId)
+        } ?: throw DataSourceException("No se pudo cargar el perfil del nuevo coach")
 
         try {
             syncAllData(bearer, profile)
@@ -285,74 +300,123 @@ class SupabaseAgendaTenisDataSource(
         profile
     }
 
+    /**
+     * Crea una cuenta de COACH o COACH PRINCIPAL usando la Edge Function segura
+     * `gestionar-coach` (service_role exclusivo en servidor) con el JWT del ADMIN.
+     * Garantiza usuario confirmado en Supabase Auth, perfil sincronizado y cero
+     * afectación a la sesión actual del administrador.
+     */
     override suspend fun crearCoachAdmin(
         nombre: String,
         correo: String,
         contrasena: String,
-        estado: EstadoUsuario
+        estado: EstadoUsuario,
+        esCoachPrincipal: Boolean
     ): Usuario = withContext(Dispatchers.IO) {
         requireBearerToken()
+        val correoNorm = correo.trim().lowercase()
+        val nombreTrim = nombre.trim()
 
-        val signUpResponse = try {
-            authApiProvider().signUp(
-                request = SignUpRequest(
-                    email = correo.trim().lowercase(),
-                    password = contrasena,
-                    data = mapOf("nombre" to nombre.trim())
+        val response = executeRawWithTokenRefresh { bearer ->
+            restApiProvider().gestionarCoach(
+                bearerToken = bearer,
+                body = GestionarCoachRequestDto(
+                    accion = "crear",
+                    nombre = nombreTrim,
+                    correo = correoNorm,
+                    contrasena = contrasena,
+                    estado = estado.name,
+                    esCoachPrincipal = esCoachPrincipal
                 )
             )
-        } catch (io: IOException) {
-            throw DataSourceException(
-                "Sin conexión a internet. Verifica tu red e intenta nuevamente.",
-                io
-            )
         }
 
-        if (!signUpResponse.isSuccessful) {
-            throw mapAuthError(signUpResponse.code(), parseErrorBody(signUpResponse))
-        }
-
-        val signUpBody = signUpResponse.body()
-        val newAuthId = signUpBody?.user?.id?.takeIf { it.isNotBlank() }
-            ?: signUpBody?.id.orEmpty()
-        if (newAuthId.isBlank()) {
-            throw DataSourceException("No se pudo obtener el identificador del coach creado")
-        }
-
-        // Importante: NO reemplazamos la sesión del Admin; consultamos y actualizamos usando la sesión Admin
-        val createdProfile = executeWithTokenRefresh { bearer ->
-            restApiProvider().getUsuarioByAuthId(
-                bearerToken = bearer,
-                authUserIdFilter = "eq.$newAuthId"
-            )
-        }.firstOrNull()?.toDomain()
-            ?: throw DataSourceException("El perfil del coach aún no está disponible en la base de datos")
-
-        val finalProfile = if (createdProfile.estado != estado || createdProfile.nombre != nombre.trim()) {
-            val updated = executeWithTokenRefresh { bearer ->
-                restApiProvider().updateUsuario(
-                    bearerToken = bearer,
-                    idFilter = "eq.${createdProfile.id}",
-                    body = UsuarioUpdateDto(
-                        nombre = nombre.trim(),
-                        correo = correo.trim().lowercase(),
-                        estado = estado.name
-                    )
+        if (!response.isSuccessful) {
+            if (response.code() == 404) {
+                throw DataSourceException(
+                    "La función de servidor 'gestionar-coach' no está desplegada en Supabase. " +
+                        "Despliégala para registrar coaches con inicio de sesión inmediato."
                 )
             }
-            updated.firstOrNull()?.toDomain() ?: createdProfile.copy(
-                nombre = nombre.trim(),
-                correo = correo.trim().lowercase(),
-                estado = estado
-            )
-        } else {
-            createdProfile
+            val errDto = parseErrorBody(response)
+            throw mapHttpError(response.code(), errDto)
         }
+
+        val finalProfile = response.body()?.usuario?.toDomain()
+            ?: throw DataSourceException("Respuesta inválida al crear el coach en el servidor")
 
         _usuarios.value = (_usuarios.value.filterNot { it.id == finalProfile.id } + finalProfile)
             .sortedBy { it.nombre }
         _configs.value = _configs.value + (finalProfile.id to ConfigUsuario(usuarioId = finalProfile.id))
         finalProfile
+    }
+
+    /**
+     * Actualiza un COACH desde el panel ADMIN sincronizando Supabase Auth (correo / contraseña)
+     * y `public.usuarios` (nombre, estado, es_coach_principal).
+     */
+    override suspend fun actualizarCoachAdmin(
+        usuario: Usuario,
+        nuevaContrasena: String
+    ): Usuario = withContext(Dispatchers.IO) {
+        requireBearerToken()
+        val existente = _usuarios.value.firstOrNull { it.id == usuario.id }
+        val correoNorm = usuario.correo.trim().lowercase()
+        val nombreTrim = usuario.nombre.trim()
+        val principalSeguro = usuario.rol == Rol.COACH && usuario.esCoachPrincipal
+
+        val response = executeRawWithTokenRefresh { bearer ->
+            restApiProvider().gestionarCoach(
+                bearerToken = bearer,
+                body = GestionarCoachRequestDto(
+                    accion = "actualizar",
+                    usuarioId = usuario.id,
+                    nombre = nombreTrim,
+                    correo = correoNorm,
+                    contrasena = nuevaContrasena.takeIf { it.isNotBlank() },
+                    estado = usuario.estado.name,
+                    esCoachPrincipal = principalSeguro
+                )
+            )
+        }
+
+        val persisted = if (response.isSuccessful) {
+            response.body()?.usuario?.toDomain()
+                ?: throw DataSourceException("Respuesta inválida al actualizar el coach")
+        } else if (
+            response.code() == 404 &&
+            nuevaContrasena.isBlank() &&
+            (existente == null || existente.correo.trim().equals(correoNorm, ignoreCase = true))
+        ) {
+            // Compatibilidad segura si aún no se ha desplegado gestionar-coach y no cambian credenciales Auth
+            val updatedList = executeWithTokenRefresh { bearer ->
+                restApiProvider().updateUsuario(
+                    bearerToken = bearer,
+                    idFilter = "eq.${usuario.id}",
+                    body = UsuarioUpdateDto(
+                        nombre = nombreTrim,
+                        correo = correoNorm,
+                        estado = usuario.estado.name,
+                        esCoachPrincipal = principalSeguro
+                    )
+                )
+            }
+            updatedList.firstOrNull()?.toDomain()
+                ?: throw DataSourceException("Usuario no encontrado para actualizar")
+        } else if (response.code() == 404) {
+            throw DataSourceException(
+                "Para cambiar el correo o la contraseña de un coach debes desplegar la función 'gestionar-coach' en Supabase."
+            )
+        } else {
+            throw mapHttpError(response.code(), parseErrorBody(response))
+        }
+
+        _usuarios.value = _usuarios.value.map { if (it.id == persisted.id) persisted else it }
+            .sortedBy { it.nombre }
+        if (_usuarioActual.value?.id == persisted.id) {
+            _usuarioActual.value = persisted
+        }
+        persisted
     }
 
     override suspend fun restaurarSesion(): Usuario? = withContext(Dispatchers.IO) {
@@ -398,6 +462,7 @@ class SupabaseAgendaTenisDataSource(
         _jugadores.value = emptyList()
         _horarios.value = emptyList()
         _asignaciones.value = emptyList()
+        _historialSesiones.value = emptyList()
         _pagos.value = emptyList()
         _configs.value = emptyMap()
         _bannerMensaje.value = null
@@ -432,6 +497,7 @@ class SupabaseAgendaTenisDataSource(
         val jugadoresDef = async { executeSafeGet { rest.getJugadores(bearerToken) } }
         val horariosDef = async { executeSafeGet { rest.getHorarios(bearerToken) } }
         val asignacionesDef = async { executeSafeGet { rest.getAsignaciones(bearerToken) } }
+        val historialDef = async { executeOptionalGet { rest.getHistorialSesiones(bearerToken) } }
         val pagosDef = async { executeSafeGet { rest.getPagos(bearerToken) } }
         val configsDef = async { executeSafeGet { rest.getConfiguraciones(bearerToken) } }
 
@@ -443,6 +509,7 @@ class SupabaseAgendaTenisDataSource(
             jugadoresDto = jugadoresDef.await(),
             horariosDto = horariosDef.await(),
             asignacionesDto = asignacionesDef.await(),
+            historialDto = historialDef.await(),
             pagosDto = pagosDef.await(),
             configsDto = configsDef.await()
         )
@@ -456,6 +523,10 @@ class SupabaseAgendaTenisDataSource(
         val jugadoresDef = async { executeWithTokenRefresh { bearer -> rest.getJugadores(bearer) } }
         val horariosDef = async { executeWithTokenRefresh { bearer -> rest.getHorarios(bearer) } }
         val asignacionesDef = async { executeWithTokenRefresh { bearer -> rest.getAsignaciones(bearer) } }
+        val historialDef = async {
+            val res = executeRawWithTokenRefresh { bearer -> rest.getHistorialSesiones(bearer) }
+            if (res.isSuccessful) res.body().orEmpty() else emptyList()
+        }
         val pagosDef = async { executeWithTokenRefresh { bearer -> rest.getPagos(bearer) } }
         val configsDef = async { executeWithTokenRefresh { bearer -> rest.getConfiguraciones(bearer) } }
 
@@ -467,6 +538,7 @@ class SupabaseAgendaTenisDataSource(
             jugadoresDto = jugadoresDef.await(),
             horariosDto = horariosDef.await(),
             asignacionesDto = asignacionesDef.await(),
+            historialDto = historialDef.await(),
             pagosDto = pagosDef.await(),
             configsDto = configsDef.await()
         )
@@ -480,6 +552,7 @@ class SupabaseAgendaTenisDataSource(
         jugadoresDto: List<JugadorDto>,
         horariosDto: List<HorarioDto>,
         asignacionesDto: List<AsignacionDto>,
+        historialDto: List<HistorialSesionDto>,
         pagosDto: List<PagoDto>,
         configsDto: List<ConfiguracionDto>
     ) {
@@ -489,11 +562,16 @@ class SupabaseAgendaTenisDataSource(
         } else {
             usuariosList + currentUser
         }
+        val refreshedCurrent = _usuarios.value.firstOrNull { it.id == currentUser.id }
+        if (refreshedCurrent != null && _usuarioActual.value != null) {
+            _usuarioActual.value = refreshedCurrent
+        }
         _ciudades.value = ciudadesDto.map { it.toDomain() }
         _canchas.value = canchasDto.map { it.toDomain() }
         _jugadores.value = jugadoresDto.map { it.toDomain() }
         _horarios.value = horariosDto.map { it.toDomain() }
         _asignaciones.value = asignacionesDto.map { it.toDomain() }
+        _historialSesiones.value = historialDto.map { it.toDomain() }
         _pagos.value = pagosDto.map { it.toDomain() }
 
         val configMap = configsDto.associate { it.usuarioId to it.toDomain() }
@@ -516,6 +594,15 @@ class SupabaseAgendaTenisDataSource(
         return response.body().orEmpty()
     }
 
+    private suspend fun <T> executeOptionalGet(block: suspend () -> Response<List<T>>): List<T> {
+        return try {
+            val response = block()
+            if (response.isSuccessful) response.body().orEmpty() else emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     // --- CRUD Usuarios ---
 
     override suspend fun setUsuarios(usuarios: List<Usuario>) = withContext(Dispatchers.IO) {
@@ -534,13 +621,17 @@ class SupabaseAgendaTenisDataSource(
                 body = UsuarioUpdateDto(
                     nombre = usuario.nombre,
                     correo = usuario.correo,
-                    estado = usuario.estado.name
+                    estado = usuario.estado.name,
+                    esCoachPrincipal = usuario.rol == Rol.COACH && usuario.esCoachPrincipal
                 )
             )
         }
         val persisted = updatedList.firstOrNull()?.toDomain()
             ?: throw DataSourceException("Usuario no encontrado para actualizar")
         _usuarios.value = _usuarios.value.map { if (it.id == persisted.id) persisted else it }
+        if (_usuarioActual.value?.id == persisted.id) {
+            _usuarioActual.value = persisted
+        }
     }
 
     // --- CRUD Ciudades ---
@@ -669,6 +760,18 @@ class SupabaseAgendaTenisDataSource(
         _asignaciones.value = asignaciones
     }
 
+    override suspend fun addAsignacion(asignacion: Asignacion) = withContext(Dispatchers.IO) {
+        val yaExiste = _asignaciones.value.any {
+            it.jugadorId == asignacion.jugadorId && it.horarioId == asignacion.horarioId
+        }
+        if (yaExiste) return@withContext
+        val created = executeWithTokenRefresh { bearer ->
+            restApiProvider().insertAsignaciones(bearer, listOf(asignacion.toDto()))
+        }.map { it.toDomain() }
+        val persisted = created.firstOrNull() ?: asignacion
+        _asignaciones.value = _asignaciones.value + persisted
+    }
+
     override suspend fun replaceAsignacionesForJugador(
         jugadorId: String,
         nuevas: List<Asignacion>
@@ -701,6 +804,23 @@ class SupabaseAgendaTenisDataSource(
         _asignaciones.value = _asignaciones.value.filterNot { it.horarioId == horarioId }
     }
 
+    // --- Historial de Sesiones ---
+
+    override suspend fun addHistorialSesion(historial: HistorialSesion) = withContext(Dispatchers.IO) {
+        val response = executeRawWithTokenRefresh { bearer ->
+            restApiProvider().insertHistorialSesion(bearer, historial.toDto())
+        }
+        if (response.isSuccessful) {
+            val persisted = response.body()?.firstOrNull()?.toDomain() ?: historial
+            _historialSesiones.value = listOf(persisted) + _historialSesiones.value
+        } else if (response.code() == 404) {
+            // Si la migración aún no creó historial_sesiones, conservar en memoria sin interrumpir flujo
+            _historialSesiones.value = listOf(historial) + _historialSesiones.value
+        } else {
+            throw mapHttpError(response.code(), parseErrorBody(response))
+        }
+    }
+
     // --- CRUD Pagos ---
 
     override suspend fun setPagos(pagos: List<Pago>) = withContext(Dispatchers.IO) {
@@ -730,6 +850,38 @@ class SupabaseAgendaTenisDataSource(
         }
         _pagos.value = _pagos.value.filterNot { it.id == pagoId }
     }
+
+    // --- Recordatorios de Pago Manuales (Edge Function enviar-recordatorios + Resend) ---
+
+    override suspend fun enviarRecordatorioPagoJugador(jugadorId: String): String =
+        withContext(Dispatchers.IO) {
+            requireBearerToken()
+            val response = executeRawWithTokenRefresh { bearer ->
+                restApiProvider().enviarRecordatorioPago(
+                    bearerToken = bearer,
+                    body = EnviarRecordatorioRequestDto(
+                        origen = "manual_app",
+                        jugadorId = jugadorId
+                    )
+                )
+            }
+
+            if (!response.isSuccessful) {
+                val errDto = parseErrorBody(response)
+                throw mapHttpError(response.code(), errDto)
+            }
+
+            val body = response.body()
+            if (body == null || !body.enviado || body.proveedorId.isNullOrBlank()) {
+                throw DataSourceException(
+                    body?.error?.takeIf { it.isNotBlank() }
+                        ?: "El servidor no confirmó la entrega del correo de recordatorio."
+                )
+            }
+
+            body.mensaje?.takeIf { it.isNotBlank() }
+                ?: "Recordatorio de pago enviado correctamente a ${body.correo.orEmpty()}."
+        }
 
     // --- Configuraciones & Estado UI ---
 
@@ -768,12 +920,15 @@ class SupabaseAgendaTenisDataSource(
 
     private fun mapAuthError(code: Int, dto: SupabaseErrorDto?): DataSourceException {
         val rawMsg = dto?.bestMessage().orEmpty().lowercase()
+        val errorCode = dto?.errorCode.orEmpty().lowercase()
         val mensaje = when {
-            rawMsg.contains("invalid login credentials") -> "Correo o contraseña incorrectos"
-            rawMsg.contains("email not confirmed") -> "Debes confirmar tu correo electrónico antes de iniciar sesión"
-            rawMsg.contains("already registered") || rawMsg.contains("already exists") ->
+            errorCode == "email_not_confirmed" || rawMsg.contains("email not confirmed") ->
+                "Debes confirmar tu correo electrónico antes de iniciar sesión"
+            errorCode == "invalid_credentials" || rawMsg.contains("invalid login credentials") ->
+                "Correo o contraseña incorrectos"
+            errorCode == "user_already_exists" || rawMsg.contains("already registered") || rawMsg.contains("already exists") ->
                 "El correo ya está registrado en el sistema"
-            rawMsg.contains("password") && rawMsg.contains("6") ->
+            errorCode == "weak_password" || (rawMsg.contains("password") && rawMsg.contains("6")) ->
                 "La contraseña debe tener al menos 6 caracteres"
             code == 400 || code == 401 -> "Credenciales inválidas"
             code == 422 -> "Datos inválidos o correo ya registrado"
@@ -789,12 +944,16 @@ class SupabaseAgendaTenisDataSource(
         val mensaje = when {
             code == 401 -> "Tu sesión ha expirado. Inicia sesión nuevamente."
             code == 403 || rawMsg.contains("row-level security") || pgCode == "42501" ->
-                "No tienes permisos para realizar esta operación"
-            code == 404 -> "Registro no encontrado"
-            pgCode == "23505" || code == 409 -> "Ya existe un registro con los mismos datos"
+                dto?.bestMessage()?.takeIf { !rawMsg.contains("row-level security") && it.length < 140 }
+                    ?: "No tienes permisos para realizar esta operación"
+            code == 404 -> dto?.bestMessage() ?: "Registro no encontrado"
+            pgCode == "23505" || code == 409 ->
+                dto?.bestMessage()?.takeIf { !rawMsg.contains("duplicate key") }
+                    ?: "Ya existe un registro con los mismos datos"
             pgCode == "23503" -> "No se puede completar la operación porque hay registros asociados"
             pgCode == "23514" -> "Uno o más datos no cumplen las reglas de validación"
-            code >= 500 -> "Error en el servidor de datos. Intenta nuevamente más tarde."
+            code >= 500 -> dto?.bestMessage()?.takeIf { it.length < 140 }
+                ?: "Error en el servidor de datos. Intenta nuevamente más tarde."
             else -> dto?.bestMessage() ?: "Error al comunicarse con el servidor (código $code)"
         }
         return DataSourceException(mensaje)

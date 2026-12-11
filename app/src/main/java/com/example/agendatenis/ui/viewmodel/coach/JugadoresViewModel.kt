@@ -20,6 +20,7 @@ data class JugadoresUiState(
     val coachFiltroId: String? = null,
     val jugadorParaReasignar: Jugador? = null,
     val coaches: List<Usuario> = emptyList(),
+    val coachesActivos: List<Usuario> = emptyList(),
     val jugadoresItems: List<JugadorItemUi> = emptyList(),
     val isCoachPrincipal: Boolean = false,
     val coachId: String = "",
@@ -35,7 +36,7 @@ class JugadoresViewModel(
     private val _jugadorParaReasignar = MutableStateFlow<Jugador?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
     private var initialized = false
-    private var defaultCoachId = "user_coach_1"
+    private var defaultCoachId = ""
 
     fun init(coachId: String) {
         if (!initialized) {
@@ -88,7 +89,8 @@ class JugadoresViewModel(
     ) { user, domain, filters ->
         val isPrincipal = user?.esCoachPrincipal == true
         val currentCoachId = user?.id ?: defaultCoachId
-        val coachesList = domain.usuarios.filter { it.rol == Rol.COACH }
+        val coachesList = domain.usuarios.filter { it.rol == Rol.COACH }.sortedBy { it.nombre }
+        val coachesActivos = coachesList.filter { it.estado == EstadoUsuario.ACTIVO }
         val coachesMap = coachesList.associateBy { it.id }
 
         val filtrados = domain.jugadores
@@ -102,17 +104,25 @@ class JugadoresViewModel(
             .filter {
                 if (filters.search.isBlank()) true
                 else it.nombre.contains(filters.search, ignoreCase = true) ||
-                        it.telefono.contains(filters.search) ||
-                        it.correo.contains(filters.search, ignoreCase = true)
+                    it.telefono.contains(filters.search) ||
+                    it.correo.contains(filters.search, ignoreCase = true)
             }
             .sortedBy { it.nombre }
 
         val items = filtrados.map { jugador ->
             val coach = coachesMap[jugador.coachId]
-            val jugadorAsignaciones = domain.asignaciones.filter { it.jugadorId == jugador.id }
-            val jugadorHorarios = domain.horarios.filter { h -> jugadorAsignaciones.any { it.horarioId == h.id } }
+            val asignadosIds = domain.asignaciones
+                .filter { it.jugadorId == jugador.id }
+                .map { it.horarioId }
+                .toSet()
+            val jugadorHorarios = domain.horarios
+                .filter { h -> h.estado == EstadoHorario.ACTIVA && (h.jugadorId == jugador.id || h.id in asignadosIds) }
+                .sortedWith(compareBy({ it.diaSemana.diaIso }, { it.horaInicio }))
             val diasActivos = jugadorHorarios.map { it.diaSemana }.toSet()
-            val horasTexto = jugadorHorarios.joinToString(", ") { "${it.horaInicio}-${it.horaFin}" }
+            val horasTexto = jugadorHorarios
+                .map { "${it.horaInicio}-${it.horaFin}" }
+                .distinct()
+                .joinToString(", ")
             val calc = repository.calcularEstadoPago(jugador.id)
 
             JugadorItemUi(
@@ -129,6 +139,7 @@ class JugadoresViewModel(
             coachFiltroId = filters.coachFiltro,
             jugadorParaReasignar = filters.reasignar,
             coaches = coachesList,
+            coachesActivos = coachesActivos,
             jugadoresItems = items,
             isCoachPrincipal = isPrincipal,
             coachId = currentCoachId,
